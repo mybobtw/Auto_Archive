@@ -15,6 +15,7 @@ using System.Windows.Forms;
 class Config
 {
     public List<string> Paths = new List<string>();
+    public bool ScanYears = false; // 是否也掃描已存在的 YYYY 年份資料夾
     public bool Monthly = false;   // false = 每日, true = 每月
     public int MonthDay = 1;       // 每月第幾日 (1-28)
     public string Format = "nested";   // nested | flat
@@ -53,6 +54,7 @@ static class Core
             c.Format = Str(r, "Format", c.Format);
             c.Conflict = Str(r, "Conflict", c.Conflict);
             c.DryRun = Str(r, "DryRun", "false") == "true";
+            c.ScanYears = Str(r, "ScanYearFolders", "false") == "true";
             c.Time = Str(r, "Time", c.Time);
             c.Monthly = Str(r, "Schedule", "daily") == "monthly";
             int n;
@@ -82,6 +84,7 @@ static class Core
                     new XElement("Format", c.Format),
                     new XElement("Conflict", c.Conflict),
                     new XElement("DryRun", c.DryRun ? "true" : "false"),
+                    new XElement("ScanYearFolders", c.ScanYears ? "true" : "false"),
                     new XElement("DeleteOld", c.DeleteOld ? "true" : "false"),
                     new XElement("DeleteDays", c.DeleteDays),
                     new XElement("Schedule", c.Monthly ? "monthly" : "daily"),
@@ -134,26 +137,37 @@ static class Core
 
     // ---------- 歸檔 ----------
     public static Stats Archive(string root, string fmt, string conflict, bool dry,
-                                int deleteDays, Action<string> emit)
+                                int deleteDays, bool scanYears, Action<string> emit)
     {
         Stats st = new Stats();
         string tag = dry ? "[試跑] " : "";
         Log("=== 開始歸檔 path=" + root + " format=" + fmt + " conflict=" + conflict +
-            " dry=" + dry + " deleteDays=" + deleteDays + " ===", emit);
-        string[] files;
-        try { files = Directory.GetFiles(root); Array.Sort(files, StringComparer.OrdinalIgnoreCase); }
+            " dry=" + dry + " deleteDays=" + deleteDays + " scanYears=" + scanYears + " ===", emit);
+        // 來源：根目錄，以及已存在的 YYYY 年份資料夾內「直接放著」的檔案
+        List<string> files = new List<string>();
+        try
+        {
+            files.AddRange(Directory.GetFiles(root));
+            if (scanYears)
+                foreach (string d in Directory.GetDirectories(root))
+                    if (Regex.IsMatch(System.IO.Path.GetFileName(d), "^[0-9]{4}$"))
+                        files.AddRange(Directory.GetFiles(d));
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+        }
         catch (Exception e) { st.Error++; Log("錯誤: 無法讀取資料夾: " + e.Message, emit); return st; }
 
         foreach (string f in files)
         {
             string name = System.IO.Path.GetFileName(f);
+            string label = f.Substring(root.Length).TrimStart('\\');
             try
             {
                 if (!IsTarget(f)) continue;
                 string y, mo;
                 if (!Classify(name, out y, out mo))
                 {
-                    st.Skipped++; Log(tag + "略過(不符規則): " + name, emit); continue;
+                    if (name != label) continue;   // 年份資料夾內不符規則者不計、不記
+                    st.Skipped++; Log(tag + "略過(不符規則): " + label, emit); continue;
                 }
                 string rel = fmt == "flat" ? y + "-" + mo : System.IO.Path.Combine(y, mo);
                 string destDir = System.IO.Path.Combine(root, rel);
@@ -161,7 +175,7 @@ static class Core
                 bool exists = File.Exists(dest);
                 if (exists && conflict != "overwrite")
                 {
-                    st.Skipped++; Log(tag + "略過(同名已存在): " + name, emit); continue;
+                    st.Skipped++; Log(tag + "略過(同名已存在): " + label, emit); continue;
                 }
                 if (!dry)
                 {
@@ -170,11 +184,11 @@ static class Core
                     File.Move(f, dest);
                 }
                 st.Moved++;
-                Log(tag + "搬移" + (exists ? "(覆蓋)" : "") + ": " + name + " -> " + rel, emit);
+                Log(tag + "搬移" + (exists ? "(覆蓋)" : "") + ": " + label + " -> " + rel, emit);
             }
             catch (Exception e)  // 檔案被占用等：記錄後繼續
             {
-                st.Error++; Log("錯誤: " + name + ": " + e.Message, emit);
+                st.Error++; Log("錯誤: " + label + ": " + e.Message, emit);
             }
         }
         if (deleteDays > 0) Purge(root, deleteDays, dry, st, emit);
@@ -250,12 +264,13 @@ static class Core
     }
 
     public static bool Register(List<string> paths, string fmt, string conflict, string hhmm,
-                                int deleteDays, bool monthly, int day, out string output)
+                                int deleteDays, bool scanYears, bool monthly, int day, out string output)
     {
         StringBuilder sb = new StringBuilder("\"" + ExePath + "\" --silent");
         foreach (string p in paths) sb.Append(" --path \"" + p.TrimEnd('\\') + "\"");
         sb.Append(" --format " + fmt + " --conflict " + conflict);
         if (deleteDays > 0) sb.Append(" --delete-days " + deleteDays);
+        if (scanYears) sb.Append(" --scan-years");
         string cmd = sb.ToString();
         if (cmd.Length > 261)   // schtasks /TR 上限
         {
@@ -280,7 +295,7 @@ class MainForm : Form
     ListBox lbPaths;
     NumericUpDown nudDay;
     RadioButton rbNested, rbFlat, rbSkip, rbOver, rbDaily, rbMonthly;
-    CheckBox cbDry, cbDel;
+    CheckBox cbDry, cbDel, cbScan;
     Button btnRun;
     Label lbStat;
 
@@ -322,8 +337,19 @@ class MainForm : Form
         tbDays = new TextBox { Left = 155, Top = 18, Width = 45, Text = c.DeleteDays.ToString() };
         Label l3 = new Label { Text = "日的 .log/.txt（含已歸檔者）", Left = 208, Top = 22, AutoSize = true };
         g3.Controls.Add(cbDel); g3.Controls.Add(tbDays); g3.Controls.Add(l3);
+        cbDel.CheckedChanged += delegate
+        {
+            if (!cbDel.Checked) return;
+            if (MessageBox.Show("啟用後，執行時會永久刪除修改時間超過指定日數的 .log/.txt 檔案\r\n" +
+                    "（不經資源回收筒，無法復原）。\r\n\r\n確定要啟用過期刪除？", "確認啟用過期刪除",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                != DialogResult.Yes)
+                cbDel.Checked = false;
+        };
 
         cbDry = new CheckBox { Text = "模擬試跑 (Dry Run)", Left = 14, Top = 264, Width = 200, Checked = c.DryRun };
+        cbScan = new CheckBox { Text = "也掃描已存在的年份資料夾 (YYYY)", Left = 220, Top = 264, Width = 300, Checked = c.ScanYears };
+        Controls.Add(cbScan);
         btnRun = new Button { Text = "開始歸檔", Left = 585, Top = 258, Width = 100, Height = 30 };
         btnRun.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnRun.Click += RunClick;
@@ -350,7 +376,23 @@ class MainForm : Form
         tbLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(tbLog);
 
+        StyleBtn(bBrowse, Color.FromArgb(0, 120, 212));   // 新增：藍
+        StyleBtn(bRemove, Color.FromArgb(232, 118, 0));   // 移除資料夾：橘
+        StyleBtn(btnRun, Color.FromArgb(16, 137, 62));    // 執行：綠
+        StyleBtn(bAdd, Color.FromArgb(0, 128, 128));      // 註冊排程：青
+        StyleBtn(bDel, Color.FromArgb(196, 43, 28));      // 移除排程：紅
+
         FormClosing += delegate { Collect(); };
+    }
+
+    static void StyleBtn(Button b, Color back)
+    {
+        b.FlatStyle = FlatStyle.Flat;
+        b.FlatAppearance.BorderSize = 0;
+        b.BackColor = back;
+        b.ForeColor = Color.White;
+        b.UseVisualStyleBackColor = false;
+        b.Cursor = Cursors.Hand;
     }
 
     void AddLabel(Control parent, string text, int x, int y)
@@ -375,6 +417,7 @@ class MainForm : Form
         c.Format = rbFlat.Checked ? "flat" : "nested";
         c.Conflict = rbOver.Checked ? "overwrite" : "skip";
         c.DryRun = cbDry.Checked;
+        c.ScanYears = cbScan.Checked;
         c.Time = tbTime.Text.Trim();
         c.DeleteOld = cbDel.Checked;
         int n;
@@ -449,7 +492,7 @@ class MainForm : Form
             Stats st = new Stats();
             foreach (string p in c.Paths)
             {
-                Stats one = Core.Archive(p, c.Format, c.Conflict, c.DryRun, days, Emit);
+                Stats one = Core.Archive(p, c.Format, c.Conflict, c.DryRun, days, c.ScanYears, Emit);
                 st.Moved += one.Moved; st.Skipped += one.Skipped;
                 st.Deleted += one.Deleted; st.Error += one.Error;
             }
@@ -470,7 +513,7 @@ class MainForm : Form
         }
         string o;
         bool ok = Core.Register(c.Paths, c.Format, c.Conflict, c.Time, c.DeleteOld ? c.DeleteDays : 0,
-                                c.Monthly, c.MonthDay, out o);
+                                c.ScanYears, c.Monthly, c.MonthDay, out o);
         Core.Log("排程註冊 " + (ok ? "成功" : "失敗") + " (" +
                  (c.Monthly ? "每月" + c.MonthDay + "日 " : "每日 ") + c.Time + "): " + o, Emit);
         MessageBox.Show(o.Length > 0 ? o : (ok ? "已註冊" : "失敗"), "排程",
@@ -504,6 +547,7 @@ static class Program
         List<string> paths = new List<string>();
         string fmt = "nested", conflict = "skip";
         int days = 0;
+        bool scan = false;
         try
         {
             for (int i = 0; i < a.Length; i++)
@@ -514,6 +558,7 @@ static class Program
                     case "--format": fmt = a[++i]; break;
                     case "--conflict": conflict = a[++i]; break;
                     case "--delete-days": days = Math.Max(0, int.Parse(a[++i])); break;
+                    case "--scan-years": scan = true; break;
                     case "--silent": break;
                     default: throw new ArgumentException("未知參數: " + a[i]);
                 }
@@ -535,7 +580,7 @@ static class Program
         foreach (string p in paths)   // 逐一處理；某資料夾無效不影響其他
         {
             if (!Directory.Exists(p)) { Core.Log("錯誤: 無效的 --path: " + p, null); rc = Math.Max(rc, 2); continue; }
-            Stats st = Core.Archive(p, fmt, conflict, false, days, null);
+            Stats st = Core.Archive(p, fmt, conflict, false, days, scan, null);
             if (st.Error > 0) rc = Math.Max(rc, 1);
         }
         return rc;

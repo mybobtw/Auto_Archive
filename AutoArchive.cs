@@ -72,7 +72,7 @@ static class Core
         return e == null ? def : e.Value.Trim();
     }
 
-    public static void Save(Config c)
+    public static bool Save(Config c)
     {
         try
         {
@@ -91,8 +91,9 @@ static class Core
                     new XElement("MonthDay", c.MonthDay),
                     new XElement("Time", c.Time)));
             doc.Save(ConfigPath);
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     // ---------- 紀錄 ----------
@@ -293,6 +294,7 @@ class MainForm : Form
 {
     TextBox tbDays, tbTime, tbLog;
     ListBox lbPaths;
+    bool lastSaveOk = true;
     NumericUpDown nudDay;
     RadioButton rbNested, rbFlat, rbSkip, rbOver, rbDaily, rbMonthly;
     CheckBox cbDry, cbDel, cbScan;
@@ -347,9 +349,13 @@ class MainForm : Form
                 cbDel.Checked = false;
         };
 
-        cbDry = new CheckBox { Text = "模擬試跑 (Dry Run)", Left = 14, Top = 264, Width = 200, Checked = c.DryRun };
-        cbScan = new CheckBox { Text = "也掃描已存在的年份資料夾 (YYYY)", Left = 220, Top = 264, Width = 300, Checked = c.ScanYears };
+        cbDry = new CheckBox { Text = "模擬試跑 (Dry Run)", Left = 14, Top = 264, Width = 175, Checked = c.DryRun };
+        cbScan = new CheckBox { Text = "也掃描已存在的年份資料夾 (YYYY)", Left = 195, Top = 264, Width = 275, Checked = c.ScanYears };
         Controls.Add(cbScan);
+        Button bSave = new Button { Text = "儲存設定", Left = 585, Top = 381, Width = 100, Height = 26 };
+        bSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        bSave.Click += SaveClick;
+        Controls.Add(bSave);
         btnRun = new Button { Text = "開始歸檔", Left = 585, Top = 258, Width = 100, Height = 30 };
         btnRun.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnRun.Click += RunClick;
@@ -378,6 +384,7 @@ class MainForm : Form
 
         StyleBtn(bBrowse, Color.FromArgb(0, 120, 212));   // 新增：藍
         StyleBtn(bRemove, Color.FromArgb(232, 118, 0));   // 移除資料夾：橘
+        StyleBtn(bSave, Color.FromArgb(94, 80, 160));     // 儲存設定：紫
         StyleBtn(btnRun, Color.FromArgb(16, 137, 62));    // 執行：綠
         StyleBtn(bAdd, Color.FromArgb(0, 128, 128));      // 註冊排程：青
         StyleBtn(bDel, Color.FromArgb(196, 43, 28));      // 移除排程：紅
@@ -422,7 +429,7 @@ class MainForm : Form
         c.DeleteOld = cbDel.Checked;
         int n;
         c.DeleteDays = int.TryParse(tbDays.Text.Trim(), out n) ? n : 0;
-        Core.Save(c);
+        lastSaveOk = Core.Save(c);
         return c;
     }
 
@@ -469,6 +476,17 @@ class MainForm : Form
                 Collect();
             }
         }
+    }
+
+    void SaveClick(object s, EventArgs e)
+    {
+        Collect();
+        if (lastSaveOk)
+            MessageBox.Show("設定已儲存至:\r\n" + Core.ConfigPath, "儲存設定",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        else
+            MessageBox.Show("無法寫入設定檔:\r\n" + Core.ConfigPath + "\r\n請確認資料夾寫入權限。", "儲存設定",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     void RemovePath(object s, EventArgs e)

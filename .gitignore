@@ -1,0 +1,6 @@
+*
+!.gitignore
+!AutoArchive.cs
+!build.cmd
+!app.ico
+!WRAP-logo.png

@@ -531,7 +531,7 @@ enum {
     ID_CHK_SCAN, ID_CHK_DEL, ID_ED_DAYS, ID_CHK_DRY, ID_CHK_PHOTO, ID_CHK_ROC,
     ID_CHK_SCHED, ID_RB_DAILY, ID_RB_WEEKLY, ID_RB_MONTHLY, ID_CB_WEEK, ID_CB_DAY, ID_ED_TIME, ID_CHK_AUTO,
     ID_BTN_RUN, ID_BTN_SAVE, ID_LBL_STAT, ID_ED_LOG,
-    ID_LBL_PATHS, ID_LBL_FMT, ID_LBL_CONF, ID_LBL_TYPE, ID_LBL_WEEK, ID_LBL_DAY, ID_LBL_TIME, ID_LBL_NEXT,
+    ID_LBL_PATHS, ID_LBL_FMT, ID_LBL_CONF, ID_LBL_OPT, ID_LBL_TYPE, ID_LBL_WEEK, ID_LBL_DAY, ID_LBL_TIME, ID_LBL_NEXT,
     ID_LBL_DELTXT, ID_LBL_HINT, ID_LOGO,
     ID_MENU_OPEN = 300, ID_MENU_RUN, ID_MENU_EXIT
 };
@@ -570,6 +570,7 @@ static const LblColor kLbl[] = {
     { ID_LBL_PATHS, RGB(221, 235, 247), RGB(0, 84, 153) },     // 藍
     { ID_LBL_FMT,   RGB(226, 240, 217), RGB(56, 87, 35) },     // 綠
     { ID_LBL_CONF,  RGB(252, 228, 214), RGB(132, 60, 12) },    // 橘
+    { ID_LBL_OPT,   RGB(237, 226, 246), RGB(84, 43, 122) },    // 紫
     { ID_LBL_TYPE,  RGB(255, 230, 235), RGB(150, 30, 60) },    // 粉紅
     { ID_LBL_WEEK,  RGB(237, 226, 246), RGB(94, 50, 130) },    // 紫
     { ID_LBL_DAY,   RGB(255, 242, 204), RGB(127, 96, 0) },     // 琥珀
@@ -843,13 +844,15 @@ static void BuildUi() {
     Mk(L"BUTTON", L"略過不處理（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 212, 250, 26, ID_RB_SKIP, &g_grp0);
     Mk(L"BUTTON", L"覆蓋同名檔案", BS_AUTORADIOBUTTON, 390, 212, 200, 26, ID_RB_OVER, &g_grp0);
 
-    Mk(L"BUTTON", L"也掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 246, 300, 26, ID_CHK_SCAN, &g_grp0);
-    Mk(L"BUTTON", L"年資料夾加註民國年 2024(113)", BS_AUTOCHECKBOX | WS_TABSTOP, 440, 246, 280, 26, ID_CHK_ROC, &g_grp0);
-    Mk(L"BUTTON", L"刪除修改時間超過", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 280, 175, 26, ID_CHK_DEL, &g_grp0);
-    Mk(L"EDIT", L"30", WS_BORDER | ES_CENTER | ES_NUMBER | WS_TABSTOP, 308, 280, 50, 26, ID_ED_DAYS, &g_grp0);
-    Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 366, 280, 340, 26, ID_LBL_DELTXT, &g_grp0);
-    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 314, 190, 26, ID_CHK_DRY, &g_grp0);
-    Mk(L"BUTTON", L"照片依 EXIF 拍攝日期歸檔並改名", BS_AUTOCHECKBOX | WS_TABSTOP, 330, 314, 390, 26, ID_CHK_PHOTO, &g_grp0);
+    // 其他選項：單欄、同一左緣 (x=130)、等距 30px，每列一項
+    Mk(L"STATIC", L"其他選項", LBL, 20, 250, 100, 26, ID_LBL_OPT, &g_grp0);
+    Mk(L"BUTTON", L"掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 250, 590, 26, ID_CHK_SCAN, &g_grp0);
+    Mk(L"BUTTON", L"年資料夾加註民國年，例如 2024(113)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 280, 590, 26, ID_CHK_ROC, &g_grp0);
+    Mk(L"BUTTON", L"照片依 EXIF 拍攝日期歸檔並改名", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 310, 590, 26, ID_CHK_PHOTO, &g_grp0);
+    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 340, 590, 26, ID_CHK_DRY, &g_grp0);
+    Mk(L"BUTTON", L"刪除修改時間超過", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 370, 160, 26, ID_CHK_DEL, &g_grp0);
+    Mk(L"EDIT", L"30", WS_BORDER | ES_CENTER | ES_NUMBER | WS_TABSTOP, 294, 370, 50, 26, ID_ED_DAYS, &g_grp0);
+    Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 352, 370, 368, 26, ID_LBL_DELTXT, &g_grp0);
 
     // ---- 分頁二：排程與啟動 ----
     Mk(L"BUTTON", L"啟用內建排程（排程啟用時，按關閉會縮小至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 56, 600, 26, ID_CHK_SCHED, &g_grp1);
@@ -872,11 +875,11 @@ static void BuildUi() {
     Mk(L"STATIC", L"", LBL, 130, 276, 420, 26, ID_LBL_NEXT, &g_grp1);
 
     // ---- 共用：按鈕、統計、紀錄 ----
-    Mk(L"STATIC", L"已搬移: 0   略過: 0   已刪除: 0   錯誤: 0", SS_CENTERIMAGE, 20, 352, 460, 26, ID_LBL_STAT, nullptr);
-    Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, 500, 348, 110, 34, ID_BTN_SAVE, nullptr);
-    Mk(L"BUTTON", L"開始歸檔", BS_OWNERDRAW | WS_TABSTOP, 620, 348, 110, 34, ID_BTN_RUN, nullptr);
+    Mk(L"STATIC", L"已搬移: 0   略過: 0   已刪除: 0   錯誤: 0", SS_CENTERIMAGE, 20, 412, 460, 26, ID_LBL_STAT, nullptr);
+    Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, 500, 408, 110, 34, ID_BTN_SAVE, nullptr);
+    Mk(L"BUTTON", L"開始歸檔", BS_OWNERDRAW | WS_TABSTOP, 620, 408, 110, 34, ID_BTN_RUN, nullptr);
     Mk(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
-       10, 392, 720, 264, ID_ED_LOG, nullptr);
+       10, 452, 720, 204, ID_ED_LOG, nullptr);
 
     // 全域字型 14px
     EnumChildWindows(g_hwnd, [](HWND h, LPARAM) -> BOOL { SendMessageW(h, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);

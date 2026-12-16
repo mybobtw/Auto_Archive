@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auto_Archive 系統架構文件</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --teal: #0f766e;
+      --code-bg: #f1f5f9;
+      --pre-bg: #0f172a;
+      --pre-text: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1rem;
+      font-family: "Microsoft JhengHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.7;
+      color: var(--text);
+      background: var(--bg);
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2.25rem 2.5rem;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.9rem;
+      border-bottom: 2px solid var(--accent);
+      padding-bottom: 0.5rem;
+    }
+    h2 {
+      margin-top: 2.2rem;
+      font-size: 1.35rem;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.3rem;
+    }
+    h3 {
+      margin-top: 1.4rem;
+      font-size: 1.08rem;
+    }
+    blockquote {
+      margin: 1rem 0;
+      padding: 0.75rem 1rem;
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      border-radius: 0 6px 6px 0;
+      color: #1e3a8a;
+    }
+    blockquote p { margin: 0.25rem 0; }
+    nav.toc {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.9rem 1.2rem;
+      margin: 1.25rem 0;
+    }
+    nav.toc strong { display: block; margin-bottom: 0.4rem; }
+    nav.toc ul {
+      margin: 0;
+      padding-left: 1.2rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.25rem 1rem;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+      font-size: 0.9em;
+      background: var(--code-bg);
+      padding: 0.12rem 0.35rem;
+      border-radius: 4px;
+    }
+    pre {
+      background: var(--pre-bg);
+      color: var(--pre-text);
+      padding: 1rem 1.15rem;
+      border-radius: 8px;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+    pre code { background: transparent; padding: 0; color: inherit; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font-size: 0.94rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.55rem 0.75rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: var(--bg); font-weight: 600; }
+    ul, ol { padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .diagram-box {
+      margin: 1.2rem 0;
+      padding: 1rem;
+      background: #fcfdff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .diagram-caption {
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-align: center;
+      margin-top: 0.4rem;
+    }
+    svg text {
+      font-family: "Microsoft JhengHei UI", "Segoe UI", sans-serif;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .container { border: none; box-shadow: none; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>Auto_Archive 系統架構文件</h1>
+
+    <blockquote>
+      <p>依據現行實作 <a href="AutoArchive.cs">AutoArchive.cs</a>、<a href="build.cmd">build.cmd</a>、<a href="AutoArchive.xml">AutoArchive.xml</a>、<a href="README.md">README.md</a> 與 git 歷史整理。</p>
+      <p>舊版 Python 原型（<code>auto_archive.py</code>、<code>config.json</code>、<code>auto_archive.exe</code>）僅於演進脈絡提及，非現行主力架構。</p>
+    </blockquote>
+
+    <nav class="toc" aria-label="目錄">
+      <strong>目錄</strong>
+      <ul>
+        <li><a href="#sec-1">1. 架構目標與設計原則</a></li>
+        <li><a href="#sec-2">2. 系統邊界與外部相依</a></li>
+        <li><a href="#sec-3">3. 元件與程式碼結構</a></li>
+        <li><a href="#sec-4">4. 雙模式執行流程</a></li>
+        <li><a href="#sec-5">5. 核心歸檔與清理管線</a></li>
+        <li><a href="#sec-6">6. 資料與持久化架構</a></li>
+        <li><a href="#sec-7">7. 排程整合架構</a></li>
+        <li><a href="#sec-8">8. 架構權衡與演進建議</a></li>
+      </ul>
+    </nav>
+
+    <section id="sec-1">
+      <h2>1. 架構目標與設計原則</h2>
+      <ul>
+        <li><strong>單一可執行檔部署</strong>：全邏輯集中於單一 C# 5 原始碼檔 <a href="AutoArchive.cs">AutoArchive.cs</a>，透過 Windows 內建 .NET Framework 4 <code>csc.exe</code>（<code>/platform:x64</code>）編譯為單一 x64（PE32+）<code>AutoArchive.exe</code>，無 NuGet 或第三方函式庫相依。</li>
+        <li><strong>雙模式入口（Dual-Mode Entrypoint）</strong>：同一支執行檔依據命令列引數長度切換互動式 GUI 與排程用無頭 CLI。</li>
+        <li><strong>就地設定與紀錄</strong>：設定檔（<code>AutoArchive.xml</code>）與紀錄檔（<code>archive_history.log</code>）皆錨定於 <code>Application.ExecutablePath</code> 所在目錄（<code>Core.BaseDir</code>），避免工作目錄變動造成排程讀寫錯位。</li>
+        <li><strong>容錯優先</strong>：單檔搬移或刪除失敗時記錄錯誤並繼續下一筆，不中斷整體歸檔批次。</li>
+      </ul>
+    </section>
+
+    <section id="sec-2">
+      <h2>2. 系統邊界與外部相依（Context）</h2>
+      <div class="diagram-box">
+        <svg viewBox="0 0 860 270" width="100%" role="img" aria-label="系統邊界圖">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+          </defs>
+          <!-- User -->
+          <rect x="20" y="30" width="160" height="54" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="100" y="54" text-anchor="middle" font-size="13" font-weight="600" fill="#1e3a8a">使用者</text>
+          <text x="100" y="72" text-anchor="middle" font-size="11" fill="#475569">無參數啟動 / WinForms</text>
+
+          <!-- Task Scheduler -->
+          <rect x="20" y="175" width="180" height="58" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+          <text x="110" y="199" text-anchor="middle" font-size="13" font-weight="600" fill="#14532d">Windows 工作排程器</text>
+          <text x="110" y="218" text-anchor="middle" font-size="11" fill="#475569">任務: AutoArchiveFiles</text>
+
+          <!-- Core App -->
+          <rect x="315" y="95" width="210" height="76" rx="10" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+          <text x="420" y="128" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">AutoArchive.exe</text>
+          <text x="420" y="150" text-anchor="middle" font-size="11" fill="#cbd5e1">GUI (MainForm) + CLI (RunCli)</text>
+
+          <!-- Right targets -->
+          <rect x="640" y="20" width="200" height="48" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+          <text x="740" y="42" text-anchor="middle" font-size="13" font-weight="600" fill="#9a3412">AutoArchive.xml</text>
+          <text x="740" y="58" text-anchor="middle" font-size="11" fill="#475569">UTF-8 組態持久化</text>
+
+          <rect x="640" y="88" width="200" height="48" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+          <text x="740" y="110" text-anchor="middle" font-size="13" font-weight="600" fill="#854d0e">archive_history.log</text>
+          <text x="740" y="126" text-anchor="middle" font-size="11" fill="#475569">無 BOM UTF-8 附加日誌</text>
+
+          <rect x="640" y="156" width="200" height="48" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+          <text x="740" y="178" text-anchor="middle" font-size="13" font-weight="600" fill="#115e59">本地目標資料夾</text>
+          <text x="740" y="194" text-anchor="middle" font-size="11" fill="#475569">掃描 / 搬移 / 永久刪除</text>
+
+          <rect x="640" y="218" width="200" height="42" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+          <text x="740" y="243" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">schtasks.exe (/Create /Delete)</text>
+
+          <!-- Edges -->
+          <line x1="180" y1="62" x2="313" y2="118" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="200" y1="200" x2="313" y2="148" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <text x="255" y="192" text-anchor="middle" font-size="10" fill="#475569">--silent --path ...</text>
+
+          <line x1="525" y1="112" x2="638" y2="46" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+          <line x1="525" y1="126" x2="638" y2="112" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="525" y1="144" x2="638" y2="178" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+          <line x1="525" y1="158" x2="638" y2="235" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <path d="M 640 245 Q 420 265 202 225" fill="none" stroke="#64748b" stroke-dasharray="4 3" stroke-width="1.3" marker-end="url(#arrow)"/>
+        </svg>
+        <div class="diagram-caption">圖 1：Auto_Archive 系統邊界與外部相依</div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>介面對象</th><th>互動方式</th><th>資料流向</th><th>備註</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>使用者</td><td>WinForms (<code>MainForm</code>)</td><td>雙向</td><td>選擇資料夾、設定規則、預覽與手動執行</td></tr>
+          <tr><td>Windows 工作排程器</td><td><code>schtasks.exe</code> 子程序</td><td>雙向</td><td>任務名固定為 <code>AutoArchiveFiles</code>，依 OEM CodePage 解碼輸出</td></tr>
+          <tr><td>本地檔案系統</td><td><code>System.IO</code> (<code>Directory</code> / <code>File</code>)</td><td>讀寫與刪除</td><td>掃描根目錄或 <code>YYYY</code> 夾，建立 <code>YYYY\MM</code> 或 <code>YYYY-MM</code></td></tr>
+          <tr><td>設定與紀錄檔</td><td><code>XDocument</code> / <code>File.AppendAllText</code></td><td>讀寫 / 附加</td><td>皆固定存於 <code>Core.BaseDir</code>（exe 同目錄）</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="sec-3">
+      <h2>3. 元件與程式碼結構</h2>
+      <p><a href="AutoArchive.cs">AutoArchive.cs</a> 內部採三層分離，於單一原始檔中以靜態類別與表單類別劃分職責：</p>
+
+      <div class="diagram-box">
+        <svg viewBox="0 0 860 220" width="100%" role="img" aria-label="元件相依圖">
+          <defs>
+            <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+          </defs>
+          <!-- Program -->
+          <rect x="30" y="65" width="175" height="82" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="117" y="90" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">Program</text>
+          <text x="117" y="110" text-anchor="middle" font-size="11" fill="#334155">+ Main(args)</text>
+          <text x="117" y="128" text-anchor="middle" font-size="11" fill="#334155">- RunCli(args)</text>
+
+          <!-- MainForm -->
+          <rect x="275" y="18" width="215" height="86" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+          <text x="382" y="42" text-anchor="middle" font-size="14" font-weight="700" fill="#115e59">MainForm : Form</text>
+          <text x="382" y="61" text-anchor="middle" font-size="11" fill="#334155">Collect() / Valid() / Emit()</text>
+          <text x="382" y="79" text-anchor="middle" font-size="11" fill="#334155">RunClick / AddTask / DelTask</text>
+
+          <!-- Core -->
+          <rect x="275" y="125" width="215" height="84" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+          <text x="382" y="148" text-anchor="middle" font-size="14" font-weight="700" fill="#854d0e">static class Core</text>
+          <text x="382" y="166" text-anchor="middle" font-size="11" fill="#334155">Load / Save / Log / Classify</text>
+          <text x="382" y="184" text-anchor="middle" font-size="11" fill="#334155">Archive / Purge / Register / Remove</text>
+
+          <!-- DTOs -->
+          <rect x="590" y="28" width="230" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+          <text x="705" y="52" text-anchor="middle" font-size="14" font-weight="700" fill="#334155">Config (DTO)</text>
+          <text x="705" y="72" text-anchor="middle" font-size="11" fill="#475569">Paths, Format, Conflict, DryRun,</text>
+          <text x="705" y="88" text-anchor="middle" font-size="11" fill="#475569">ScanYears, DeleteOld/Days, Schedule</text>
+
+          <rect x="590" y="126" width="230" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+          <text x="705" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#334155">Stats (DTO)</text>
+          <text x="705" y="174" text-anchor="middle" font-size="11" fill="#475569">Moved / Skipped / Deleted / Error</text>
+
+          <!-- Arrows -->
+          <line x1="205" y1="88" x2="273" y2="64" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow2)"/>
+          <line x1="205" y1="124" x2="273" y2="155" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow2)"/>
+          <line x1="382" y1="104" x2="382" y2="123" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow2)"/>
+          <line x1="490" y1="60" x2="588" y2="60" stroke="#475569" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrow2)"/>
+          <line x1="490" y1="150" x2="588" y2="80" stroke="#475569" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrow2)"/>
+          <line x1="490" y1="168" x2="588" y2="165" stroke="#475569" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrow2)"/>
+        </svg>
+        <div class="diagram-caption">圖 2：程式碼元件結構與相依關係</div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>型別</th><th>層級</th><th>職責</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Program</code></td><td>入口分派層</td><td>解析 <code>Main(args)</code>；無引數啟動 WinForms，有引數則解析 CLI 旗標並迭代多路徑呼叫 <code>Core.Archive</code>。</td></tr>
+          <tr><td><code>MainForm</code></td><td>表現層 (GUI)</td><td>渲染 WinForms 表單、驗證輸入、彈出刪除確認對話框、透過 <code>Emit</code> 委派即時刷新 <code>tbLog</code>，並於操作時觸發 <code>Collect()</code> 存檔。</td></tr>
+          <tr><td><code>Core</code></td><td>核心領域與基礎設施層</td><td>承擔 XML 設定讀寫、UTF-8 日誌附加、正則檔名分類、檔案搬移與過期清理、以及 <code>schtasks</code> 子程序封裝。</td></tr>
+          <tr><td><code>Config</code> / <code>Stats</code></td><td>資料傳輸物件 (DTO)</td><td>承載組態狀態與單次／累計歸檔統計計數。</td></tr>
+        </tbody>
+      </table>
+
+      <h3>演進脈絡</h3>
+      <ul>
+        <li><strong>第一代原型</strong>（未追蹤）：<a href="auto_archive.py">auto_archive.py</a>（Tkinter + <a href="config.json">config.json</a> + PyInstaller 13.9 MB 單檔），僅支援單一資料夾與每日排程。</li>
+        <li><strong>現行架構</strong>（git 追蹤）：<a href="AutoArchive.cs">AutoArchive.cs</a> 重寫為 C# 5 WinForms（30 KB 單檔），新增多資料夾、年份資料夾掃描（<code>--scan-years</code>）、每月排程（1~28 日）、刪除二次確認與「儲存設定」按鈕。兩者共用相同排程名稱 <code>AutoArchiveFiles</code> 與日誌檔名 <code>archive_history.log</code>。</li>
+      </ul>
+    </section>
+
+    <section id="sec-4">
+      <h2>4. 雙模式執行流程</h2>
+      <ul>
+        <li><strong>GUI 模式（<code>args.Length == 0</code>）</strong>：<code>MainForm</code> 建構時呼叫 <code>Core.Load()</code> 填入控制項；點擊「開始歸檔」先執行 <code>Collect()</code> 存檔與 <code>Valid()</code> 檢核，再逐一針對 <code>c.Paths</code> 呼叫 <code>Core.Archive(..., Emit)</code>，由 <code>Emit</code> 寫入 <code>tbLog</code> 並呼叫 <code>Application.DoEvents()</code> 刷新畫面，最後彙總顯示 <code>lbStat</code>。</li>
+        <li><strong>CLI 模式（<code>args.Length &gt; 0</code>）</strong>：<code>Program.RunCli</code> 解析參數（預設 <code>nested</code>、<code>skip</code>、<code>delete-days=0</code>、<code>scan=false</code>），固定以 <code>dry = false</code>、<code>emit = null</code> 依序執行每個 <code>--path</code>。若路徑不存在則記錯並以 <code>rc = max(rc, 2)</code> 繼續其餘路徑；若有檔案處理錯誤則 <code>rc = max(rc, 1)</code>。</li>
+      </ul>
+    </section>
+
+    <section id="sec-5">
+      <h2>5. 核心歸檔與清理管線（<code>Core.Archive</code> / <code>Core.Purge</code>）</h2>
+      <div class="diagram-box">
+        <svg viewBox="0 0 860 155" width="100%" role="img" aria-label="歸檔與清理管線">
+          <defs>
+            <marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+          </defs>
+          <rect x="10" y="38" width="125" height="68" rx="7" fill="#eff6ff" stroke="#2563eb"/>
+          <text x="72" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">1. 掃描來源</text>
+          <text x="72" y="82" text-anchor="middle" font-size="10" fill="#475569">root (+ YYYY)</text>
+
+          <rect x="155" y="38" width="125" height="68" rx="7" fill="#f0fdfa" stroke="#0d9488"/>
+          <text x="217" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#115e59">2. IsTarget</text>
+          <text x="217" y="82" text-anchor="middle" font-size="10" fill="#475569">.log/.txt 排除自身</text>
+
+          <rect x="300" y="38" width="125" height="68" rx="7" fill="#f0fdfa" stroke="#0d9488"/>
+          <text x="362" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#115e59">3. Classify</text>
+          <text x="362" y="82" text-anchor="middle" font-size="10" fill="#475569">R1→R2→R3 + 月份</text>
+
+          <rect x="445" y="38" width="130" height="68" rx="7" fill="#fff7ed" stroke="#ea580c"/>
+          <text x="510" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#9a3412">4. 衝突與搬移</text>
+          <text x="510" y="82" text-anchor="middle" font-size="10" fill="#475569">skip / overwrite / dry</text>
+
+          <rect x="595" y="38" width="125" height="68" rx="7" fill="#fef2f2" stroke="#dc2626"/>
+          <text x="657" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#991b1b">5. Core.Purge</text>
+          <text x="657" y="82" text-anchor="middle" font-size="10" fill="#475569">deleteDays &gt; 0</text>
+
+          <rect x="740" y="38" width="110" height="68" rx="7" fill="#f8fafc" stroke="#475569"/>
+          <text x="795" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1e293b">6. Stats/Log</text>
+          <text x="795" y="82" text-anchor="middle" font-size="10" fill="#475569">寫檔 + 回傳</text>
+
+          <line x1="135" y1="72" x2="153" y2="72" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow3)"/>
+          <line x1="280" y1="72" x2="298" y2="72" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow3)"/>
+          <line x1="425" y1="72" x2="443" y2="72" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow3)"/>
+          <line x1="575" y1="72" x2="593" y2="72" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow3)"/>
+          <line x1="720" y1="72" x2="738" y2="72" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow3)"/>
+        </svg>
+        <div class="diagram-caption">圖 3：單一目標資料夾的歸檔與過期清理管線</div>
+      </div>
+      <ol>
+        <li><code>Core.Archive</code> 收集 <code>root</code> 第一層檔案（若 <code>scanYears == true</code> 額外加入 <code>YYYY</code> 子目錄第一層）並以 <code>OrdinalIgnoreCase</code> 排序。</li>
+        <li><code>IsTarget</code> 過濾非 <code>.log</code> / <code>.txt</code> 或 <code>archive_history.log</code>；<code>Classify</code> 依序比對 <code>R1</code>、<code>R2</code>、<code>R3</code> 並檢查月份 <code>01</code>～<code>12</code>。根目錄不符規則計入 <code>Skipped</code>，年份子目錄不符規則靜默跳過。</li>
+        <li>依 <code>nested</code>（<code>YYYY\MM</code>）或 <code>flat</code>（<code>YYYY-MM</code>）決定目的地；目的檔已存在且 <code>conflict != "overwrite"</code> 時略過，否則於非試跑時建目錄、必要時 <code>File.Delete(dest)</code> 後 <code>File.Move</code>。</li>
+        <li><code>deleteDays &gt; 0</code> 時進入 <code>Core.Purge</code>，掃描 <code>root</code>、<code>YYYY-MM</code> 及 <code>YYYY\MM</code> 內符合 <code>IsTarget</code> 與 <code>Classify</code> 且 <code>LastWriteTime &lt; cutoff</code> 的檔案執行永久刪除。</li>
+      </ol>
+    </section>
+
+    <section id="sec-6">
+      <h2>6. 資料與持久化架構</h2>
+      <ul>
+        <li><strong><code>Config</code> 生命週期</strong>：<code>MainForm</code> 控制項即時持有使用者設定；於 <code>Browse</code>、<code>RemovePath</code>、<code>SaveClick</code>、<code>RunClick</code>、<code>AddTask</code> 與 <code>FormClosing</code> 皆呼叫 <code>Collect()</code> 寫入 <code>AutoArchive.xml</code>。</li>
+        <li><strong>CLI 與 XML 解耦</strong>：CLI 模式不讀取 <code>AutoArchive.xml</code>，完全依賴執行時傳入的參數；參數於 <code>Core.Register</code> 註冊排程時固化至 Windows 工作排程指令中。</li>
+        <li><strong>日誌與統計匯流</strong>：<code>Core.Log(msg, emit)</code> 同時附加寫入 <code>archive_history.log</code>（無 BOM UTF-8）並在 <code>emit != null</code> 時更新 <code>tbLog</code>；<code>MainForm.RunClick</code> 彙總多資料夾之 <code>Stats</code> 更新 <code>lbStat</code>。</li>
+      </ul>
+    </section>
+
+    <section id="sec-7">
+      <h2>7. 排程整合架構</h2>
+      <pre><code>MainForm.AddTask
+  └─► Core.Register(paths, fmt, conflict, hhmm, deleteDays, scanYears, monthly, day)
+        ├─ 組合指令: "&lt;ExePath&gt;" --silent --path "&lt;p1&gt;" ... --format ... --conflict ...
+        ├─ 守門檢查: cmd.Length &gt; 261 → 直接失敗回傳中文提示
+        └─ Core.RunSchtasks("/Create /TN AutoArchiveFiles /TR \"...\" (/SC DAILY | /SC MONTHLY /D &lt;day&gt;) /ST &lt;hhmm&gt; /F")
+              └─ ProcessStartInfo("schtasks") + OEM CodePage 解碼輸出</code></pre>
+    </section>
+
+    <section id="sec-8">
+      <h2>8. 架構權衡與演進建議</h2>
+      <table>
+        <thead>
+          <tr><th>面向</th><th>現況設計</th><th>權衡 / 限制</th><th>演進方向</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>UI 執行模型</strong></td><td><code>RunClick</code> 於 UI 執行緒同步運行，靠 <code>Application.DoEvents()</code> 刷新 <code>tbLog</code></td><td>實作極簡無需跨執行緒鎖，但大目錄會導致視窗假死或重入狀態錯亂</td><td>改用 <code>BackgroundWorker</code> 或 <code>Task.Run</code> + <code>Control.BeginInvoke</code></td></tr>
+          <tr><td><strong>排程參數傳遞</strong></td><td>由 GUI 將路徑與選項展開成 <code>schtasks /TR</code> 參數列</td><td>設定與排程指令在註冊當下固化，受限 <code>schtasks</code> 261 字元上限與 <code>TrimEnd('\\')</code> 對 <code>X:\</code> 的截斷問題</td><td>新增 <code>--from-config</code> CLI 旗標直接讀取 <code>AutoArchive.xml</code>，並對 <code>X:\</code> 保留尾端反斜線</td></tr>
+          <tr><td><strong>覆蓋搬移一致性</strong></td><td>先 <code>File.Delete(dest)</code> 再 <code>File.Move(src, dest)</code></td><td>.NET Framework 4 無 <code>File.Move(..., overwrite: true)</code>；若 <code>Move</code> 失敗將損失原檔</td><td>同磁碟區可先暫名或以 <code>File.Replace</code> 實作安全替換</td></tr>
+          <tr><td><strong>程式碼組織與測試</strong></td><td>單一 <code>.cs</code> 檔以 <code>csc.exe</code> 編譯</td><td>部署與建置門檻極低，但無法直接對 <code>Core</code> 掛載單元測試專案</td><td>維持單檔建置或拆出純邏輯核心供測試專案引用</td></tr>
+          <tr><td><strong>目錄清理</strong></td><td><code>auto_archive.py</code>、<code>config.json</code>、<code>auto_archive.exe</code> 仍留存於工作目錄</td><td>容易與 <code>AutoArchive.exe</code> 混淆且共用同一排程名稱</td><td>封存或移除舊版 Python 遺留檔案</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

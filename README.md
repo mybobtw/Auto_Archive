@@ -12,7 +12,7 @@ Windows 本地檔案自動歸檔小程式（C++ / Win32 GUI，MSVC x64，單一 
   3. 剛好 8 碼數字開頭 `YYYYMMDD`，例：`20161202.log`、`20260105刪除紀錄.txt`
 - **資料夾結構**：兩層 `YYYY\MM`（預設）或單層 `YYYY-MM`
 - **同名檔案**：略過（預設）或覆蓋
-- **多個目標資料夾**
+- **多個目標資料夾**：可直接輸入路徑或按「瀏覽…」；選取清單項目後可修改並「更新選取」
 - **掃描已存在的年份資料夾**（預設關閉）：也處理 `YYYY` 資料夾內直接放著的檔案
 - **過期刪除**（預設關閉）：永久刪除修改時間超過 N 日（預設 30）的檔案；不進資源回收筒，無法復原。勾選與執行前各確認一次
 - **模擬試跑 (Dry Run)**：只預覽，不搬移、不刪除
@@ -30,7 +30,7 @@ Windows 本地檔案自動歸檔小程式（C++ / Win32 GUI，MSVC x64，單一 
 build.cmd
 ```
 
-產出 x64 的 `AutoArchive.exe`，版本號為時間戳記 `YYYYMMDD_HHMMSS`（顯示於視窗標題與檔案屬性）。細節與簽章請見 [docs/build.md](docs/build.md)。
+產出 x64 的 `AutoArchive_x64.exe`，版本號為時間戳記 `YYYYMMDD_HHMMSS`（顯示於視窗標題與檔案屬性）。細節與簽章請見 [docs/build.md](docs/build.md)。
 
 ## 使用
 
@@ -41,7 +41,7 @@ build.cmd
 ### 命令列（不彈視窗）
 
 ```
-AutoArchive.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30 --scan-years
+AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30 --scan-years
 ```
 
 | 參數 | 說明 |

@@ -454,13 +454,13 @@ static int RunCli(int argc, wchar_t** argv) {
 // GUI
 // ====================================================================
 enum {
-    ID_TAB = 100, ID_LST_PATHS, ID_BTN_ADD, ID_BTN_REM,
+    ID_TAB = 100, ID_LST_PATHS, ID_ED_PATH, ID_BTN_BROWSE, ID_BTN_ADD, ID_BTN_UPD, ID_BTN_REM,
     ID_RB_NESTED, ID_RB_FLAT, ID_RB_SKIP, ID_RB_OVER,
     ID_CHK_SCAN, ID_CHK_DEL, ID_ED_DAYS, ID_CHK_DRY,
     ID_CHK_SCHED, ID_RB_DAILY, ID_RB_WEEKLY, ID_RB_MONTHLY, ID_CB_WEEK, ID_CB_DAY, ID_ED_TIME, ID_CHK_AUTO,
     ID_BTN_RUN, ID_BTN_SAVE, ID_LBL_STAT, ID_ED_LOG,
     ID_LBL_PATHS, ID_LBL_FMT, ID_LBL_CONF, ID_LBL_TYPE, ID_LBL_WEEK, ID_LBL_DAY, ID_LBL_TIME, ID_LBL_NEXT,
-    ID_LBL_DELTXT, ID_LBL_HINT,
+    ID_LBL_DELTXT, ID_LBL_HINT, ID_LOGO,
     ID_MENU_OPEN = 300, ID_MENU_RUN, ID_MENU_EXIT
 };
 #define WM_TRAY (WM_APP + 1)
@@ -506,7 +506,9 @@ static const LblColor kLbl[] = {
 };
 struct BtnColor { int id; COLORREF bg; };
 static const BtnColor kBtn[] = {
-    { ID_BTN_ADD,  RGB(0, 120, 212) },   // 藍
+    { ID_BTN_BROWSE, RGB(0, 120, 212) }, // 藍
+    { ID_BTN_ADD,  RGB(0, 128, 128) },   // 青
+    { ID_BTN_UPD,  RGB(176, 48, 160) },  // 洋紅
     { ID_BTN_REM,  RGB(232, 118, 0) },   // 橘
     { ID_BTN_SAVE, RGB(94, 80, 160) },   // 紫
     { ID_BTN_RUN,  RGB(16, 137, 62) },   // 綠
@@ -615,7 +617,9 @@ static void SetRunning(bool r) {
     g_running = r;
     EnableWindow(Ctl(ID_BTN_RUN), !r);
     EnableWindow(Ctl(ID_BTN_SAVE), !r);
+    EnableWindow(Ctl(ID_BTN_BROWSE), !r);
     EnableWindow(Ctl(ID_BTN_ADD), !r);
+    EnableWindow(Ctl(ID_BTN_UPD), !r);
     EnableWindow(Ctl(ID_BTN_REM), !r);
 }
 
@@ -691,6 +695,44 @@ static bool PickFolder(HWND h, ws& out) {
     return ok;
 }
 
+static ws ListItem(int i) {
+    HWND lb = Ctl(ID_LST_PATHS);
+    int len = (int)SendMessageW(lb, LB_GETTEXTLEN, i, 0);
+    if (len <= 0) return ws();
+    ws s(len + 1, 0);
+    SendMessageW(lb, LB_GETTEXT, i, (LPARAM)&s[0]);
+    s.resize(len);
+    return s;
+}
+// 去除前後空白與引號、結尾的 \ 或 /（保留 "C:\" 這種磁碟根目錄）
+static ws NormPath(ws x) {
+    auto trimWs = [](ws& s) { while (!s.empty() && iswspace(s.front())) s.erase(s.begin()); while (!s.empty() && iswspace(s.back())) s.pop_back(); };
+    trimWs(x);
+    if (x.size() >= 2 && x.front() == L'"' && x.back() == L'"') { x = x.substr(1, x.size() - 2); trimWs(x); }
+    while (x.size() > 3 && (x.back() == L'\\' || x.back() == L'/')) x.pop_back();
+    return x;
+}
+// 讀取輸入欄並驗證（非空、為既有資料夾、不與清單重複；skip 為更新時略過的索引）。失敗時已彈出提示。
+static bool CheckPathInput(HWND owner, int skip, ws& out) {
+    ws p = NormPath(GetText(Ctl(ID_ED_PATH)));
+    if (p.empty()) { MessageBoxW(owner, L"請輸入資料夾路徑，或按「瀏覽…」選取", L"路徑", MB_OK | MB_ICONINFORMATION); return false; }
+    std::error_code ec;
+    if (!fs::is_directory(fs::path(p), ec)) {
+        MessageBoxW(owner, (L"資料夾不存在:\r\n" + p).c_str(), L"路徑", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    int n = (int)SendMessageW(Ctl(ID_LST_PATHS), LB_GETCOUNT, 0, 0);
+    for (int i = 0; i < n; ++i) {
+        if (i == skip) continue;
+        if (ToLower(NormPath(ListItem(i))) == ToLower(p)) {
+            MessageBoxW(owner, L"此資料夾已在清單中", L"路徑", MB_OK | MB_ICONINFORMATION);
+            return false;
+        }
+    }
+    out = p;
+    return true;
+}
+
 static void BuildUi() {
     // 頁籤列（自繪，各頁籤不同顏色）
     g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_OWNERDRAWFIXED,
@@ -701,27 +743,37 @@ static void BuildUi() {
     }
     TabCtrl_SetItemSize(g_tab, 150, 30);
 
+    // Logo（右上角，32x32，取自 exe 內嵌圖示）
+    HWND logo = Mk(L"STATIC", L"", SS_ICON, 692, 8, 32, 32, ID_LOGO, nullptr);
+    HICON lg = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    if (lg) SendMessageW(logo, STM_SETIMAGE, IMAGE_ICON, (LPARAM)lg);
+
     const DWORD LBL = SS_CENTER | SS_CENTERIMAGE;
     // ---- 分頁一：歸檔設定 ----
     Mk(L"STATIC", L"目標資料夾", LBL, 20, 56, 100, 26, ID_LBL_PATHS, &g_grp0);
-    HWND lb = Mk(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 130, 54, 470, 92, ID_LST_PATHS, &g_grp0);
+    HWND lb = Mk(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 130, 54, 470, 78, ID_LST_PATHS, &g_grp0);
     SendMessageW(lb, LB_SETHORIZONTALEXTENT, 1500, 0);
-    Mk(L"BUTTON", L"新增資料夾…", BS_OWNERDRAW | WS_TABSTOP, 610, 54, 110, 30, ID_BTN_ADD, &g_grp0);
-    Mk(L"BUTTON", L"移除選取", BS_OWNERDRAW | WS_TABSTOP, 610, 90, 110, 30, ID_BTN_REM, &g_grp0);
+    // 路徑輸入列：可直接輸入路徑，或按「瀏覽…」選取；選取清單項目時會帶入此欄以便修改
+    HWND ep = Mk(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 130, 138, 350, 26, ID_ED_PATH, &g_grp0);
+    SendMessageW(ep, EM_SETCUEBANNER, TRUE, (LPARAM)L"輸入資料夾路徑，再按「新增」或「更新選取」");
+    Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, 486, 136, 114, 30, ID_BTN_BROWSE, &g_grp0);
+    Mk(L"BUTTON", L"新增", BS_OWNERDRAW | WS_TABSTOP, 610, 54, 110, 30, ID_BTN_ADD, &g_grp0);
+    Mk(L"BUTTON", L"更新選取", BS_OWNERDRAW | WS_TABSTOP, 610, 90, 110, 30, ID_BTN_UPD, &g_grp0);
+    Mk(L"BUTTON", L"移除選取", BS_OWNERDRAW | WS_TABSTOP, 610, 126, 110, 30, ID_BTN_REM, &g_grp0);
 
-    Mk(L"STATIC", L"資料夾結構", LBL, 20, 160, 100, 26, ID_LBL_FMT, &g_grp0);
-    Mk(L"BUTTON", L"兩層 YYYY\\MM（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 160, 250, 26, ID_RB_NESTED, &g_grp0);
-    Mk(L"BUTTON", L"單層 YYYY-MM", BS_AUTORADIOBUTTON, 390, 160, 200, 26, ID_RB_FLAT, &g_grp0);
+    Mk(L"STATIC", L"資料夾結構", LBL, 20, 178, 100, 26, ID_LBL_FMT, &g_grp0);
+    Mk(L"BUTTON", L"兩層 YYYY\\MM（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 178, 250, 26, ID_RB_NESTED, &g_grp0);
+    Mk(L"BUTTON", L"單層 YYYY-MM", BS_AUTORADIOBUTTON, 390, 178, 200, 26, ID_RB_FLAT, &g_grp0);
 
-    Mk(L"STATIC", L"同名檔案", LBL, 20, 194, 100, 26, ID_LBL_CONF, &g_grp0);
-    Mk(L"BUTTON", L"略過不處理（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 194, 250, 26, ID_RB_SKIP, &g_grp0);
-    Mk(L"BUTTON", L"覆蓋同名檔案", BS_AUTORADIOBUTTON, 390, 194, 200, 26, ID_RB_OVER, &g_grp0);
+    Mk(L"STATIC", L"同名檔案", LBL, 20, 212, 100, 26, ID_LBL_CONF, &g_grp0);
+    Mk(L"BUTTON", L"略過不處理（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 212, 250, 26, ID_RB_SKIP, &g_grp0);
+    Mk(L"BUTTON", L"覆蓋同名檔案", BS_AUTORADIOBUTTON, 390, 212, 200, 26, ID_RB_OVER, &g_grp0);
 
-    Mk(L"BUTTON", L"也掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 228, 420, 26, ID_CHK_SCAN, &g_grp0);
-    Mk(L"BUTTON", L"刪除修改時間超過", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 262, 175, 26, ID_CHK_DEL, &g_grp0);
-    Mk(L"EDIT", L"30", WS_BORDER | ES_CENTER | ES_NUMBER | WS_TABSTOP, 308, 262, 50, 26, ID_ED_DAYS, &g_grp0);
-    Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 366, 262, 340, 26, ID_LBL_DELTXT, &g_grp0);
-    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 296, 300, 26, ID_CHK_DRY, &g_grp0);
+    Mk(L"BUTTON", L"也掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 246, 420, 26, ID_CHK_SCAN, &g_grp0);
+    Mk(L"BUTTON", L"刪除修改時間超過", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 280, 175, 26, ID_CHK_DEL, &g_grp0);
+    Mk(L"EDIT", L"30", WS_BORDER | ES_CENTER | ES_NUMBER | WS_TABSTOP, 308, 280, 50, 26, ID_ED_DAYS, &g_grp0);
+    Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 366, 280, 340, 26, ID_LBL_DELTXT, &g_grp0);
+    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 314, 300, 26, ID_CHK_DRY, &g_grp0);
 
     // ---- 分頁二：排程與啟動 ----
     Mk(L"BUTTON", L"啟用內建排程（排程啟用時，按關閉會縮小至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 56, 600, 26, ID_CHK_SCHED, &g_grp1);
@@ -744,11 +796,11 @@ static void BuildUi() {
     Mk(L"STATIC", L"", LBL, 130, 276, 420, 26, ID_LBL_NEXT, &g_grp1);
 
     // ---- 共用：按鈕、統計、紀錄 ----
-    Mk(L"STATIC", L"已搬移: 0   略過: 0   已刪除: 0   錯誤: 0", SS_CENTERIMAGE, 20, 336, 460, 26, ID_LBL_STAT, nullptr);
-    Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, 500, 332, 110, 34, ID_BTN_SAVE, nullptr);
-    Mk(L"BUTTON", L"開始歸檔", BS_OWNERDRAW | WS_TABSTOP, 620, 332, 110, 34, ID_BTN_RUN, nullptr);
+    Mk(L"STATIC", L"已搬移: 0   略過: 0   已刪除: 0   錯誤: 0", SS_CENTERIMAGE, 20, 352, 460, 26, ID_LBL_STAT, nullptr);
+    Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, 500, 348, 110, 34, ID_BTN_SAVE, nullptr);
+    Mk(L"BUTTON", L"開始歸檔", BS_OWNERDRAW | WS_TABSTOP, 620, 348, 110, 34, ID_BTN_RUN, nullptr);
     Mk(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
-       10, 376, 720, 264, ID_ED_LOG, nullptr);
+       10, 392, 720, 264, ID_ED_LOG, nullptr);
 
     // 全域字型 14px
     EnumChildWindows(g_hwnd, [](HWND h, LPARAM) -> BOOL { SendMessageW(h, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);
@@ -771,24 +823,41 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_COMMAND: {
         int id = LOWORD(w), code = HIWORD(w);
         switch (id) {
+        case ID_LST_PATHS: if (code == LBN_SELCHANGE) {   // 選取項目 -> 帶入輸入欄，可直接修改
+            int i = (int)SendMessageW(Ctl(ID_LST_PATHS), LB_GETCURSEL, 0, 0);
+            if (i >= 0) SetWindowTextW(Ctl(ID_ED_PATH), ListItem(i).c_str());
+        } break;
+        case ID_BTN_BROWSE: if (code == BN_CLICKED) {
+            ws p;
+            if (PickFolder(h, p)) SetWindowTextW(Ctl(ID_ED_PATH), p.c_str());
+        } break;
         case ID_BTN_ADD: if (code == BN_CLICKED) {
             ws p;
-            if (PickFolder(h, p)) {
-                HWND lb = Ctl(ID_LST_PATHS);
-                int n = (int)SendMessageW(lb, LB_GETCOUNT, 0, 0); bool dup = false;
-                for (int i = 0; i < n; ++i) {
-                    int len = (int)SendMessageW(lb, LB_GETTEXTLEN, i, 0); ws s(len + 1, 0);
-                    SendMessageW(lb, LB_GETTEXT, i, (LPARAM)&s[0]); s.resize(len);
-                    auto trim = [](ws x) { while (!x.empty() && (x.back() == L'\\' || x.back() == L'/')) x.pop_back(); return ToLower(x); };
-                    if (trim(s) == trim(p)) dup = true;
-                }
-                if (!dup) SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)p.c_str());
-                SaveAll(false);
-            }
+            if (!CheckPathInput(h, -1, p)) break;
+            HWND lb = Ctl(ID_LST_PATHS);
+            int idx = (int)SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)p.c_str());
+            SendMessageW(lb, LB_SETCURSEL, idx, 0);
+            SaveAll(false);
+        } break;
+        case ID_BTN_UPD: if (code == BN_CLICKED) {
+            HWND lb = Ctl(ID_LST_PATHS);
+            int i = (int)SendMessageW(lb, LB_GETCURSEL, 0, 0);
+            if (i < 0) { MessageBoxW(h, L"請先在清單中選取要修改的項目", L"更新選取", MB_OK | MB_ICONINFORMATION); break; }
+            ws p;
+            if (!CheckPathInput(h, i, p)) break;
+            SendMessageW(lb, LB_DELETESTRING, i, 0);
+            SendMessageW(lb, LB_INSERTSTRING, i, (LPARAM)p.c_str());
+            SendMessageW(lb, LB_SETCURSEL, i, 0);
+            SaveAll(false);
         } break;
         case ID_BTN_REM: if (code == BN_CLICKED) {
-            int i = (int)SendMessageW(Ctl(ID_LST_PATHS), LB_GETCURSEL, 0, 0);
-            if (i >= 0) { SendMessageW(Ctl(ID_LST_PATHS), LB_DELETESTRING, i, 0); SaveAll(false); }
+            HWND lb = Ctl(ID_LST_PATHS);
+            int i = (int)SendMessageW(lb, LB_GETCURSEL, 0, 0);
+            if (i >= 0) {
+                SendMessageW(lb, LB_DELETESTRING, i, 0);
+                SetWindowTextW(Ctl(ID_ED_PATH), L"");
+                SaveAll(false);
+            }
         } break;
         case ID_BTN_SAVE: if (code == BN_CLICKED) SaveAll(true); break;
         case ID_BTN_RUN: if (code == BN_CLICKED) { SaveAll(false); RunArchive(true); } break;
@@ -921,7 +990,7 @@ static int RunGui(HINSTANCE hi, int nShow, bool startTray) {
     RegisterClassExW(&wc);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rc{ 0, 0, 740, 650 };
+    RECT rc{ 0, 0, 740, 666 };
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     ws title = ws(L"檔案自動歸檔  v") + kVersion;
     HWND hw = CreateWindowExW(0, L"AutoArchiveWnd", title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,

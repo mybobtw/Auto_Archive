@@ -1,8 +1,8 @@
 # Auto_Archive
 
-Windows 本地檔案自動歸檔小程式（C# WinForms，.NET Framework，單一 exe）。
+Windows 本地檔案自動歸檔小程式（C++ / Win32 GUI，MSVC x64，單一 exe）。
 
-依檔名中的日期，把資料夾根目錄下的 `.log` / `.txt` 搬進以年月命名的子資料夾，並可選擇刪除過期檔案。
+依檔名中的日期，把資料夾內的 `.log` / `.txt` 搬進以年月命名的子資料夾，並可選擇刪除過期檔案。內建排程，可駐留系統匣，可隨 Windows 開機啟動。
 
 ## 功能
 
@@ -12,33 +12,36 @@ Windows 本地檔案自動歸檔小程式（C# WinForms，.NET Framework，單�
   3. 剛好 8 碼數字開頭 `YYYYMMDD`，例：`20161202.log`、`20260105刪除紀錄.txt`
 - **資料夾結構**：兩層 `YYYY\MM`（預設）或單層 `YYYY-MM`
 - **同名檔案**：略過（預設）或覆蓋
-- **掃描已存在的年份資料夾**（預設關閉）：除根目錄外，也處理 `YYYY` 資料夾內直接放著的檔案並搬入 `YYYY\MM`。不遞迴進月份資料夾
-- **多個目標資料夾**：可同時處理兩個以上
-- **過期刪除**（預設關閉）：永久刪除修改時間超過 N 日（預設 30）的檔案，範圍為根目錄與已歸檔資料夾內、檔名符合規則的 `.log` / `.txt`。不進資源回收筒，無法復原
-- **模擬試跑 (Dry Run)**：只預覽，不建立資料夾、不搬移、不刪除（GUI）
-- **排程**：透過 `schtasks` 註冊「每日」或「每月第 N 日（1～28）」的 Windows 工作排程
+- **多個目標資料夾**
+- **掃描已存在的年份資料夾**（預設關閉）：也處理 `YYYY` 資料夾內直接放著的檔案
+- **過期刪除**（預設關閉）：永久刪除修改時間超過 N 日（預設 30）的檔案；不進資源回收筒，無法復原。勾選與執行前各確認一次
+- **模擬試跑 (Dry Run)**：只預覽，不搬移、不刪除
+- **內建排程**：每日 / 每週（指定星期）/ 每月（1～28 日），於指定時間執行
+- **系統匣**：排程啟用時按關閉不會結束程式，而是縮小至系統匣待命；右鍵選單可開啟視窗、立即執行、結束
+- **開機自動啟動**：寫入 `HKCU\...\Run`，啟動後直接隱藏至系統匣
 - 檔案被占用時記錄錯誤並繼續處理下一筆
+- 介面字型 14px；標籤、頁籤、按鈕各自配色
 
 ## 編譯
 
-需要 Windows 內建的 .NET Framework 4 編譯器，不需額外安裝套件。
+需要 Visual Studio 2022 Build Tools（工作負載「使用 C++ 的桌面開發」，含 Windows SDK）。
 
 ```
 build.cmd
 ```
 
-產出 `AutoArchive.exe`（含 `app.ico` 圖示）。
+產出 x64 的 `AutoArchive.exe`，版本號為時間戳記 `YYYYMMDD_HHMMSS`（顯示於視窗標題與檔案屬性）。細節與簽章請見 [docs/build.md](docs/build.md)。
 
 ## 使用
 
 ### GUI
 
-無參數啟動 `AutoArchive.exe`。
+無參數啟動。`--tray` 啟動後直接隱藏至系統匣。
 
-### 命令列（供工作排程器呼叫，不彈視窗）
+### 命令列（不彈視窗）
 
 ```
-AutoArchive.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30
+AutoArchive.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30 --scan-years
 ```
 
 | 參數 | 說明 |
@@ -47,20 +50,20 @@ AutoArchive.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --co
 | `--format nested\|flat` | 資料夾結構，預設 `nested` |
 | `--conflict skip\|overwrite` | 同名檔案處理，預設 `skip` |
 | `--delete-days N` | 刪除修改時間超過 N 日的檔案，`0` 或省略為不刪除 |
-| `--scan-years` | 也掃描已存在的 `YYYY` 年份資料夾，省略為只掃描根目錄 |
-| `--silent` | 保留供排程使用；結果只寫入紀錄檔 |
+| `--scan-years` | 也掃描已存在的 `YYYY` 年份資料夾 |
+| `--silent` | 保留相容；結果只寫入紀錄檔 |
 
 結束碼：`0` 正常、`1` 有處理錯誤、`2` 參數或資料夾無效。
 
-## 檔案
+## 執行時產生的檔案（exe 同目錄）
 
 | 檔案 | 說明 |
 |---|---|
-| `AutoArchive.xml` | 設定檔，位於 exe 同目錄，GUI 關閉或操作時自動寫入 |
-| `archive_history.log` | 執行紀錄，UTF-8 附加寫入，位於 exe 同目錄 |
+| `AutoArchive.xml` | 設定檔 |
+| `archive_history.log` | 執行紀錄，UTF-8 附加寫入 |
 
 ## 注意
 
-- 排程註冊的指令長度上限約 261 字元，資料夾過多或路徑過長會註冊失敗。
-- 排程任務名稱為 `AutoArchiveFiles`，需使用者登入狀態下執行。
-- 首次啟用過期刪除前，建議先在 GUI 勾選「模擬試跑」確認結果。
+- 內建排程只在程式執行中（含系統匣待命）才會觸發；登出或結束程式後不會執行。
+- 啟動時若 exe 所在資料夾不可寫入，會彈出提示與授權指令。
+- 自簽的數位簽章不會被其他電腦信任，詳見 [docs/build.md](docs/build.md)。

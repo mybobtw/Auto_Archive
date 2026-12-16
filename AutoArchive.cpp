@@ -436,14 +436,6 @@ static bool ParseHHMM(const ws& s, int& hh, int& mm) {
     hh = _wtoi(m[1].str().c_str()); mm = _wtoi(m[2].str().c_str());
     return true;
 }
-static bool ScheduleDue(const Config& c, const SYSTEMTIME& st) {
-    int hh, mm;
-    if (!ParseHHMM(c.time, hh, mm)) return false;
-    if (st.wHour != hh || st.wMinute != mm) return false;
-    if (c.schedType == L"weekly") return st.wDayOfWeek == c.weekday;
-    if (c.schedType == L"monthly") return st.wDay == c.monthDay;
-    return true;
-}
 static time_t NextRun(const Config& c) {
     int hh, mm;
     if (!ParseHHMM(c.time, hh, mm)) return 0;
@@ -474,6 +466,60 @@ static void ApplyAutostart(bool on) {
     RegCloseKey(k);
 }
 
+// ---- Windows 工作排程器（schtasks.exe）----
+// 工作內容只有「<exe> --run-config」，路徑與選項在執行時由 AutoArchive.xml 讀取，不受 /TR 長度限制。
+static const wchar_t* kTaskName = L"AutoArchiveFiles";
+
+static bool RunHidden(ws cmd, DWORD& code, ws& out) {
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) { CloseHandle(rd); return false; }
+    std::string buf; char tmp[512]; DWORD n;
+    while (ReadFile(rd, tmp, sizeof(tmp), &n, nullptr) && n) buf.append(tmp, n);
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(rd);
+    out = AcpToW(buf);
+    return true;
+}
+
+// 依設定建立／更新或刪除工作。回傳空字串代表成功，否則為錯誤訊息。
+static ws ApplyTaskNow(const Config& c);
+static ws ApplyTask(const Config& c) {
+    static ws lastSig;   // 設定沒變就不重複呼叫 schtasks
+    ws sig = std::to_wstring(c.schedOn) + L"|" + c.schedType + L"|" + std::to_wstring(c.weekday) + L"|" +
+             std::to_wstring(c.monthDay) + L"|" + c.time + L"|" + g_exe.wstring();
+    if (sig == lastSig) return ws();
+    int hh, mm;
+    if (c.schedOn && !ParseHHMM(c.time, hh, mm)) return L"時間格式需為 HH:MM（24 小時制）";
+    ws r = ApplyTaskNow(c);
+    if (r.empty()) lastSig = sig;
+    return r;
+}
+static ws ApplyTaskNow(const Config& c) {
+    DWORD code = 0; ws out;
+    if (!c.schedOn) {
+        if (!RunHidden(L"schtasks.exe /Delete /TN " + ws(kTaskName) + L" /F", code, out)) return L"無法執行 schtasks.exe";
+        return ws();   // 工作不存在時回傳非 0，視為正常
+    }
+    static const wchar_t* wd[] = { L"SUN", L"MON", L"TUE", L"WED", L"THU", L"FRI", L"SAT" };
+    ws sc = L"/SC DAILY";
+    if (c.schedType == L"weekly") sc = ws(L"/SC WEEKLY /D ") + wd[std::clamp(c.weekday, 0, 6)];
+    else if (c.schedType == L"monthly") sc = L"/SC MONTHLY /D " + std::to_wstring(std::clamp(c.monthDay, 1, 28));
+    ws cmd = L"schtasks.exe /Create /TN " + ws(kTaskName) + L" /TR \"\\\"" + g_exe.wstring() + L"\\\" --run-config\" " +
+             sc + L" /ST " + c.time + L" /F";
+    if (!RunHidden(cmd, code, out)) return L"無法執行 schtasks.exe";
+    if (code != 0) { while (!out.empty() && (out.back() == L'\r' || out.back() == L'\n')) out.pop_back(); return out.empty() ? L"schtasks 失敗" : out; }
+    return ws();
+}
+
 // 啟動環境檢查。回傳空字串代表正常。
 // 本程式以 /MT 靜態連結 C++ 執行階段，不需要 VC++ Redistributable；實際依賴只有「可寫入的程式資料夾」。
 static ws CheckEnvironment() {
@@ -493,7 +539,23 @@ static ws CheckEnvironment() {
 // ====================================================================
 // CLI
 // ====================================================================
+// 工作排程器入口：讀取 AutoArchive.xml 並依其設定歸檔（不再確認刪除）。
+static int RunFromConfig() {
+    Config c = LoadConfig();
+    LogLine(L"排程觸發(工作排程器)", nullptr);
+    if (c.paths.empty()) { LogLine(L"錯誤: 設定檔沒有目標資料夾", nullptr); return 2; }
+    int days = c.deleteOld ? c.deleteDays : 0, rc = 0;
+    for (auto& p : c.paths) {
+        std::error_code ec;
+        if (!fs::is_directory(fs::path(p), ec)) { LogLine(L"錯誤: 無效的資料夾: " + p, nullptr); rc = std::max(rc, 2); continue; }
+        Stats st = Archive(p, c.format, c.conflict, false, days, c.scanYears, c.photoExif, c.rocYear, nullptr);
+        if (st.error > 0) rc = std::max(rc, 1);
+    }
+    return rc;
+}
+
 static int RunCli(int argc, wchar_t** argv) {
+    if (argc == 2 && ws(argv[1]) == L"--run-config") return RunFromConfig();
     std::vector<ws> paths; ws fmt = L"nested", conflict = L"skip"; int days = 0; bool scan = false, photo = false, roc = false;
     for (int i = 1; i < argc; ++i) {
         ws a = argv[i];
@@ -544,7 +606,6 @@ static HFONT g_font;
 static HICON g_icon;
 static std::vector<HWND> g_grp0, g_grp1;
 static bool g_running = false, g_trayOn = false, g_quit = false;
-static ws g_lastKey;
 static UINT g_msgTaskbar;
 
 static HWND Ctl(int id) { return GetDlgItem(g_hwnd, id); }
@@ -730,8 +791,13 @@ static bool SaveAll(bool showMsg) {
     Config c = Collect();
     bool ok = SaveConfig(c);
     ApplyAutostart(c.autostart);
+    ws terr = ApplyTask(c);
+    if (!terr.empty()) {
+        LogLine(L"工作排程器設定失敗: " + terr, nullptr);
+        if (showMsg) MessageBoxW(g_hwnd, (L"無法設定 Windows 工作排程器：\r\n" + terr).c_str(), L"排程", MB_OK | MB_ICONERROR);
+    }
     UpdateSchedUi();
-    if (showMsg) {
+    if (showMsg && terr.empty()) {
         if (ok) MessageBoxW(g_hwnd, (L"設定已儲存至:\r\n" + g_cfgPath.wstring()).c_str(), L"儲存設定", MB_OK | MB_ICONINFORMATION);
         else MessageBoxW(g_hwnd, (L"無法寫入設定檔:\r\n" + g_cfgPath.wstring() + L"\r\n請確認資料夾寫入權限。").c_str(), L"儲存設定", MB_OK | MB_ICONERROR);
     }
@@ -855,7 +921,7 @@ static void BuildUi() {
     Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 352, 370, 368, 26, ID_LBL_DELTXT, &g_grp0);
 
     // ---- 分頁二：排程與啟動 ----
-    Mk(L"BUTTON", L"啟用內建排程（排程啟用時，按關閉會縮小至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 56, 600, 26, ID_CHK_SCHED, &g_grp1);
+    Mk(L"BUTTON", L"啟用排程（寫入 Windows 工作排程器；關閉本程式後仍會在時間到時執行）", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 56, 600, 26, ID_CHK_SCHED, &g_grp1);
     Mk(L"STATIC", L"排程類型", LBL, 20, 94, 100, 26, ID_LBL_TYPE, &g_grp1);
     Mk(L"BUTTON", L"每日", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 94, 80, 26, ID_RB_DAILY, &g_grp1);
     Mk(L"BUTTON", L"每週", BS_AUTORADIOBUTTON, 220, 94, 80, 26, ID_RB_WEEKLY, &g_grp1);
@@ -996,21 +1062,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     }
 
-    case WM_TIMER: {
-        if (g_running) return 0;
-        Config c = Collect();
-        if (!c.schedOn) return 0;
-        SYSTEMTIME st; GetLocalTime(&st);
-        if (!ScheduleDue(c, st)) return 0;
-        wchar_t key[32]; swprintf_s(key, L"%04d%02d%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
-        if (g_lastKey == key) return 0;
-        g_lastKey = key;
-        LogLine(L"排程觸發", nullptr);
-        RunArchive(false);
-        UpdateSchedUi();
-        return 0;
-    }
-
     case WM_TRAY:
         if (l == WM_LBUTTONDBLCLK) RestoreFromTray();
         else if (l == WM_RBUTTONUP) {
@@ -1030,12 +1081,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CLOSE:
         if (g_running && !g_quit) return 0;
         SaveAll(false);
-        if (!g_quit && Checked(ID_CHK_SCHED)) { HideToTray(); return 0; }   // 排程啟用：縮小至系統匣
         DestroyWindow(h);
         return 0;
 
     case WM_DESTROY:
-        KillTimer(h, 1);
         TrayRemove();
         PostQuitMessage(0);
         return 0;
@@ -1080,7 +1129,6 @@ static int RunGui(HINSTANCE hi, int nShow, bool startTray) {
     Apply(c);
     ShowTab(0);
     UpdateSchedUi();
-    SetTimer(hw, 1, 15000, nullptr);
 
     if (startTray) HideToTray();
     else ShowWindow(hw, nShow);

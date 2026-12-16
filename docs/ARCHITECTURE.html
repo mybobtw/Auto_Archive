@@ -158,7 +158,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <li><strong>單一可執行檔、零執行期相依</strong>：全部邏輯在單一原始檔 <code>AutoArchive.cpp</code>，以 MSVC 編譯為 x64 的 <code>AutoArchive_x64.exe</code>，<code>/MT</code> 靜態連結，只使用 Win32 API 與 C++17 標準函式庫。</li>
 <li><strong>雙模式入口</strong>：同一支執行檔依命令列切換 GUI 與無頭 CLI（<code>wWinMain</code>）。</li>
 <li><strong>就地設定與紀錄</strong>：<code>AutoArchive.xml</code> 與 <code>archive_history.log</code> 錨定於 exe 所在資料夾（<code>g_baseDir</code>），不受工作目錄影響。</li>
-<li><strong>排程在程式內</strong>：以主視窗計時器驅動；為了不錯過排程，排程啟用時關閉視窗只會縮小到系統匣，而不是結束程式。</li>
+<li><strong>排程交給作業系統</strong>：設定寫入 Windows 工作排程器，時間到時由系統啟動 <code>AutoArchive_x64.exe --run-config</code>，程式不必常駐。</li>
 <li><strong>容錯優先</strong>：單檔失敗時記錄並繼續，不中斷整批。</li>
 <li><strong>歸檔核心與介面分離</strong>：<code>Archive</code>、<code>Purge</code>、<code>Classify</code> 不依賴 GUI，以 <code>Emit</code> 回呼輸出紀錄，GUI 與 CLI 共用。</li>
 </ul>
@@ -167,7 +167,9 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <h2>2. 系統邊界（Context）</h2>
 <pre class="mermaid">flowchart LR
     User["使用者"] --&gt;|"操作 GUI / 系統匣"| App["AutoArchive_x64.exe"]
-    Ext["手動或外部排程"] --&gt;|"--silent --path ..."| App
+    TS["Windows 工作排程器 (AutoArchiveFiles)"] --&gt;|"--run-config"| App
+    App --&gt;|"schtasks /Create /Delete"| TS
+    Ext["手動 CLI"] --&gt;|"--path ..."| App
     Boot["Windows 登入"] --&gt;|"HKCU Run: --tray"| App
     App &lt;--&gt;|"讀寫設定"| Xml["AutoArchive.xml"]
     App --&gt;|"附加寫入 UTF-8"| Log["archive_history.log"]
@@ -192,7 +194,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
     U["共用工具&lt;br/&gt;UTF-8/ACP 轉換、ReadText/WriteText、ToLower"] --&gt; C["設定&lt;br/&gt;Config、LoadConfig、SaveConfig（簡易 XML）"]
     C --&gt; L["紀錄&lt;br/&gt;LogLine"]
     L --&gt; A["歸檔核心&lt;br/&gt;Classify、IsTarget、Archive、Purge"]
-    A --&gt; S["排程與系統&lt;br/&gt;ScheduleDue、NextRun、ApplyAutostart、CheckEnvironment"]
+    A --&gt; S["排程與系統&lt;br/&gt;NextRun、ApplyAutostart、ApplyTask、CheckEnvironment"]
     S --&gt; CLI["CLI&lt;br/&gt;RunCli"]
     S --&gt; G["GUI&lt;br/&gt;BuildUi、WndProc、RunArchive、SaveAll、Tray"]
     CLI --&gt; M["wWinMain：模式分派"]
@@ -205,14 +207,14 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <tr><td>設定</td><td><code>Config</code>、<code>LoadConfig</code>、<code>SaveConfig</code>、<code>GetTag</code></td><td>以字串搜尋讀取、手寫輸出 XML；欄位缺漏用預設值</td></tr>
 <tr><td>紀錄</td><td><code>LogLine</code></td><td>附加寫入檔案，並呼叫 <code>Emit</code> 回呼（GUI 顯示用）</td></tr>
 <tr><td>歸檔核心</td><td><code>Classify</code>、<code>Archive</code>、<code>Purge</code></td><td>檔名日期解析、搬移、過期刪除；回傳 <code>Stats</code></td></tr>
-<tr><td>排程與系統</td><td><code>ScheduleDue</code>、<code>NextRun</code>、<code>ApplyAutostart</code>、<code>CheckEnvironment</code></td><td>觸發判斷、下次時間計算、開機啟動、環境檢查</td></tr>
-<tr><td>CLI</td><td><code>RunCli</code></td><td>解析參數、逐一處理 <code>--path</code>、回傳結束碼</td></tr>
-<tr><td>GUI</td><td><code>BuildUi</code>、<code>WndProc</code>、<code>RunArchive</code>、<code>SaveAll</code>、<code>TrayAdd/Remove</code></td><td>視窗、自繪控制項、系統匣、計時器</td></tr>
+<tr><td>排程與系統</td><td><code>NextRun</code>、<code>ApplyAutostart</code>、<code>ApplyTask</code>、<code>RunHidden</code>、<code>CheckEnvironment</code></td><td>下次時間計算、開機啟動、建立／刪除工作排程器工作、環境檢查</td></tr>
+<tr><td>CLI</td><td><code>RunCli</code>、<code>RunFromConfig</code></td><td>解析參數或讀取 <code>AutoArchive.xml</code>、逐一處理資料夾、回傳結束碼</td></tr>
+<tr><td>GUI</td><td><code>BuildUi</code>、<code>WndProc</code>、<code>RunArchive</code>、<code>SaveAll</code>、<code>TrayAdd/Remove</code></td><td>視窗、自繪控制項、系統匣</td></tr>
 <tr><td>入口</td><td><code>wWinMain</code>、<code>RunGui</code></td><td>決定路徑全域變數、分派 GUI／CLI、單一執行個體</td></tr>
 </tbody>
 </table>
 <h3>全域狀態（僅 GUI 使用）</h3>
-<p><code>g_hwnd</code>（主視窗）、<code>g_tab</code>、<code>g_font</code>（14px）、<code>g_icon</code>、<code>g_grp0/g_grp1</code>（兩個分頁的控制項群組，切頁時顯示／隱藏）、<code>g_running</code>（歸檔中旗標）、<code>g_trayOn</code>、<code>g_quit</code>（真正結束旗標）、<code>g_lastKey</code>（排程去重鍵）。</p>
+<p><code>g_hwnd</code>（主視窗）、<code>g_tab</code>、<code>g_font</code>（14px）、<code>g_icon</code>、<code>g_grp0/g_grp1</code>（兩個分頁的控制項群組，切頁時顯示／隱藏）、<code>g_running</code>（歸檔中旗標）、<code>g_trayOn</code>、<code>g_quit</code>（真正結束旗標）。</p>
 </section>
 <section id="sec-4">
 <h2>4. 執行流程</h2>
@@ -226,9 +228,9 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
     G --&gt; M{"Mutex 已存在?"}
     T --&gt; M
     M -- "是" --&gt; W["喚醒既有視窗並結束"]
-    M -- "否" --&gt; E["CheckEnvironment → 建立視窗 → LoadConfig/Apply → SetTimer 15s → 訊息迴圈"]
+    M -- "否" --&gt; E["CheckEnvironment → 建立視窗 → LoadConfig/Apply → 訊息迴圈"]
     L --&gt; R["回傳結束碼 0/1/2"]</pre>
-<h3>4.2 GUI 手動歸檔與排程觸發</h3>
+<h3>4.2 GUI 手動歸檔與工作排程器觸發</h3>
 <pre class="mermaid">sequenceDiagram
     participant U as 使用者
     participant W as WndProc
@@ -241,8 +243,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
         W-&gt;&gt;W: SaveAll(false)
         W-&gt;&gt;R: RunArchive(interactive=true)
         R-&gt;&gt;R: Collect → Validate → 刪除二次確認
-    else 計時器 (每 15 秒)
-        W-&gt;&gt;W: Collect → ScheduleDue? 且 g_lastKey 不同
+    else 系統匣「立即執行歸檔」
         W-&gt;&gt;R: RunArchive(interactive=false)
     end
     loop 每個目標資料夾
@@ -252,15 +253,16 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
         C--&gt;&gt;R: Stats
     end
     R-&gt;&gt;W: 更新統計列、解除按鈕停用</pre>
-<p>互動式執行會先清空紀錄框並顯示刪除確認；非互動式（排程、系統匣）沿用目前控制項內容且不確認。</p>
+<p>互動式執行會先清空紀錄框並顯示刪除確認；非互動式（系統匣）沿用目前控制項內容且不確認。</p>
+<p>工作排程器觸發時不經 GUI：系統啟動 <code>AutoArchive_x64.exe --run-config</code> → <code>RunCli</code> → <code>RunFromConfig</code>（<code>LoadConfig</code> → 逐一 <code>Archive</code>）→ 結束碼 0/1/2。</p>
 <h3>4.3 視窗關閉與系統匣</h3>
 <pre class="mermaid">stateDiagram-v2
-    [*] --&gt; 顯示中
+    [*] --&gt; 顯示中: 無參數
+    [*] --&gt; 系統匣: --tray
     顯示中 --&gt; 顯示中: 歸檔進行中按關閉（忽略）
-    顯示中 --&gt; 系統匣: 按關閉 且 排程已啟用（SaveAll 後 HideToTray）
-    顯示中 --&gt; [*]: 按關閉 且 排程未啟用
+    顯示中 --&gt; [*]: 按關閉（SaveAll 後結束；排程由工作排程器負責）
     系統匣 --&gt; 顯示中: 雙擊圖示 / 選單「開啟視窗」
-    系統匣 --&gt; 系統匣: 選單「立即執行歸檔」/ 計時器觸發排程
+    系統匣 --&gt; 系統匣: 選單「立即執行歸檔」
     系統匣 --&gt; [*]: 選單「結束程式」</pre>
 </section>
 <section id="sec-5">
@@ -293,10 +295,10 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <section id="sec-6">
 <h2>6. 資料與持久化</h2>
 <ul>
-<li><strong>設定來源</strong>：GUI 控制項是即時狀態。<code>Collect()</code> 把控制項讀成 <code>Config</code>；<code>SaveAll()</code> 再寫入 <code>AutoArchive.xml</code> 並套用開機自動啟動。排程計時器與手動執行都用 <code>Collect()</code> 的結果，因此未儲存的修改也會生效。</li>
+<li><strong>設定來源</strong>：GUI 控制項是即時狀態。<code>Collect()</code> 把控制項讀成 <code>Config</code>；<code>SaveAll()</code> 再寫入 <code>AutoArchive.xml</code>，並套用開機自動啟動與工作排程器設定。手動執行用 <code>Collect()</code> 的結果；工作排程器觸發時則讀 <code>AutoArchive.xml</code>，因此排程相關修改需儲存後才會生效。</li>
 <li><strong>CLI 與 XML 解耦</strong>：CLI 不讀設定檔，完全依參數。</li>
 <li><strong>紀錄匯流</strong>：所有訊息經 <code>LogLine</code>，同時寫檔並（若有）呼叫 <code>Emit</code>。GUI 的 <code>Emit</code> 追加到紀錄框，超過 200000 字元時先清空。</li>
-<li><strong>排程狀態</strong>：只有記憶體中的 <code>g_lastKey</code>；程式重啟後不保留，也不補跑。</li>
+<li><strong>排程狀態</strong>：由 Windows 工作排程器保存；程式只在 <code>ApplyTask</code> 以簽章字串（類型、星期、日期、時間、exe 路徑）記住上次成功套用的設定，避免重複呼叫 <code>schtasks</code>。</li>
 </ul>
 </section>
 <section id="sec-7">
@@ -318,7 +320,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <thead><tr><th>面向</th><th>現況</th><th>權衡 / 限制</th><th>演進方向</th></tr></thead>
 <tbody>
 <tr><td><strong>執行緒模型</strong></td><td>歸檔在 UI 執行緒，每 25 行紀錄 <code>Pump()</code> 一次</td><td>無跨執行緒同步問題，但大量檔案時視窗遲緩</td><td>工作執行緒 + <code>PostMessage</code> 回報進度</td></tr>
-<tr><td><strong>排程</strong></td><td>程式內計時器</td><td>不需系統權限、不受 261 字元限制；但程式不在執行時不會跑，也不補跑</td><td>啟動時依「上次執行時間」補跑；或另提供註冊 Windows 工作排程的選項</td></tr>
+<tr><td><strong>排程</strong></td><td>Windows 工作排程器（<code>schtasks.exe</code>），工作內容為 <code>--run-config</code></td><td>程式不需常駐、不受 261 字元限制；但僅在使用者登入時執行、不補跑、移動 exe 後需重新儲存</td><td>以 XML 工作定義啟用 <code>StartWhenAvailable</code> 補跑；或提供「系統帳戶執行」選項</td></tr>
 <tr><td><strong>覆蓋搬移</strong></td><td>先 <code>remove</code> 再 <code>rename</code></td><td>非原子；搬移失敗會失去原目的檔</td><td>同磁碟區改用 <code>MoveFileExW(MOVEFILE_REPLACE_EXISTING)</code></td></tr>
 <tr><td><strong>設定解析</strong></td><td>字串搜尋</td><td>依賴本程式自己輸出的格式</td><td>改用 MSXML／XmlLite 解析</td></tr>
 <tr><td><strong>單檔程式碼</strong></td><td>約 1000 行單一 <code>.cpp</code></td><td>建置簡單；不易掛單元測試</td><td>拆出無 Win32 依賴的核心（<code>Classify</code>、<code>Archive</code>）供測試專案引用</td></tr>
@@ -333,7 +335,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <tbody>
 <tr><td>第一代</td><td>Python + Tkinter + PyInstaller</td><td>單一資料夾、<code>schtasks</code> 每日排程</td></tr>
 <tr><td>第二代</td><td>C# 5 WinForms，<code>csc.exe</code> 編譯</td><td>多資料夾、過期刪除、每月排程、年份資料夾掃描、XML 設定</td></tr>
-<tr><td>現行</td><td>C++17 Win32，MSVC x64</td><td>內建排程（每日／每週／每月）、系統匣、開機啟動、時間戳記版本、數位簽章、14px 字型與配色</td></tr>
+<tr><td>現行</td><td>C++17 Win32，MSVC x64</td><td>工作排程器排程（每日／每週／每月）、系統匣、開機啟動、時間戳記版本、數位簽章、14px 字型與配色</td></tr>
 </tbody>
 </table>
 </section>

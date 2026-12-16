@@ -84,6 +84,14 @@
    - `overwrite`：先 `fs::remove(dest)` 再 `fs::rename(src, dest)`，記錄 `搬移(覆蓋)`。
 5. **試跑**：只記錄與計數，不建立資料夾、不搬移、不刪除。記錄加 `[試跑] ` 前綴。
 6. **錯誤隔離**：建立資料夾、刪除目的檔、搬移任一步失敗（例如檔案被占用）時，`error++`、記錄 `錯誤: <相對路徑>: <系統訊息>`，繼續下一筆。
+7. **照片 EXIF 改名**（選項，預設關；GUI「照片依 EXIF 拍攝日期歸檔並改名」、CLI `--photo-exif`、XML `<PhotoExif>`）：
+   - 對象：`.jpg`、`.jpeg`、`.tif`、`.tiff`、`.heic`（不分大小寫）。`.heic` 需系統已安裝 HEIF 轉碼器，否則讀不到 EXIF。
+   - 以 WIC 讀取拍攝日期，順序為 DateTimeOriginal、DateTimeDigitized、DateTime。
+   - 有日期：以該日期決定 `YYYY\MM`（或 `YYYY-MM`），檔名改為 `YYYY.MM.DD-HHMMSS.<原副檔名>`。
+   - 同名且大小不同（例如同一秒連拍）：加 `-2`、`-3`…。同名且大小相同視為重複，依「同名檔案」設定略過或覆蓋。
+   - 無 EXIF 日期：先嘗試檔名規則；仍不符則在根目錄記錄 `略過(照片無EXIF日期)`。
+   - 照片不納入過期刪除（`Purge`）。`.log`、`.txt` 處理不變。
+8. **民國年資料夾**（選項，預設關；GUI「年資料夾加註民國年」、CLI `--roc-year`、XML `<RocYear>`）：年份資料夾名稱改為 `西元年(民國年)`，民國年 = 西元年 − 1911。例：`2024(113)\05`（兩層）、`2024(113)-05`（單層）。西元 1911 年以前不加註。掃描年份資料夾與過期刪除同時接受 `YYYY` 與 `YYYY(民國年)`。已存在的舊 `YYYY` 資料夾不會被改名或合併。
 
 ### 3.3 過期刪除（`Purge`）
 
@@ -109,6 +117,8 @@
   <Conflict>skip</Conflict>                   <!-- skip | overwrite -->
   <DryRun>false</DryRun>
   <ScanYearFolders>false</ScanYearFolders>
+  <PhotoExif>false</PhotoExif>
+  <RocYear>false</RocYear>
   <DeleteOld>false</DeleteOld>
   <DeleteDays>30</DeleteDays>                 <!-- 0 ~ 36500 -->
   <ScheduleEnabled>false</ScheduleEnabled>
@@ -167,6 +177,8 @@
 | `--conflict skip\|overwrite` | 同名處理 | `skip` |
 | `--delete-days <N>` | 刪除超過 N 日的檔案 | `0`（負數視為 `0`） |
 | `--scan-years` | 也掃描 `YYYY` 年份資料夾 | 關 |
+| `--roc-year` | 年份資料夾加註民國年（見 3.2 第 8 點） | 關 |
+| `--photo-exif` | 啟用照片 EXIF 歸檔與改名（見 3.2 第 7 點） | 關 |
 | `--silent` | 保留相容旗標，無作用（CLI 本來就無視窗） | — |
 | `--tray` | 僅限單獨使用：GUI 並隱藏至系統匣 | — |
 

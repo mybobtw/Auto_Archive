@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 #include <algorithm>
 #include <ctime>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "advapi32.lib")
 
 namespace fs = std::filesystem;
@@ -89,6 +91,8 @@ struct Config {
     ws conflict = L"skip";     // skip | overwrite
     bool dryRun = false;
     bool scanYears = false;
+    bool photoExif = false;
+    bool rocYear = false;
     bool deleteOld = false;
     int deleteDays = 30;
     bool schedOn = false;
@@ -155,6 +159,8 @@ static Config LoadConfig() {
     c.conflict = TagOr(x, L"Conflict", c.conflict) == L"overwrite" ? L"overwrite" : L"skip";
     c.dryRun = TagOr(x, L"DryRun", L"false") == L"true";
     c.scanYears = TagOr(x, L"ScanYearFolders", L"false") == L"true";
+    c.photoExif = TagOr(x, L"PhotoExif", L"false") == L"true";
+    c.rocYear = TagOr(x, L"RocYear", L"false") == L"true";
     c.deleteOld = TagOr(x, L"DeleteOld", L"false") == L"true";
     c.deleteDays = ClampInt(TagOr(x, L"DeleteDays", L"30"), 30, 0, 36500);
     c.schedOn = TagOr(x, L"ScheduleEnabled", L"false") == L"true";
@@ -175,6 +181,8 @@ static bool SaveConfig(const Config& c) {
     x += L"  <Conflict>" + c.conflict + L"</Conflict>\r\n";
     x += ws(L"  <DryRun>") + b(c.dryRun) + L"</DryRun>\r\n";
     x += ws(L"  <ScanYearFolders>") + b(c.scanYears) + L"</ScanYearFolders>\r\n";
+    x += ws(L"  <PhotoExif>") + b(c.photoExif) + L"</PhotoExif>\r\n";
+    x += ws(L"  <RocYear>") + b(c.rocYear) + L"</RocYear>\r\n";
     x += ws(L"  <DeleteOld>") + b(c.deleteOld) + L"</DeleteOld>\r\n";
     x += L"  <DeleteDays>" + std::to_wstring(c.deleteDays) + L"</DeleteDays>\r\n";
     x += ws(L"  <ScheduleEnabled>") + b(c.schedOn) + L"</ScheduleEnabled>\r\n";
@@ -229,6 +237,47 @@ static bool IsTarget(const fs::path& p) {
     return ToLower(p.filename().wstring()) != L"archive_history.log";
 }
 
+static bool IsPhoto(const fs::path& p) {
+    ws e = ToLower(p.extension().wstring());
+    return e == L".jpg" || e == L".jpeg" || e == L".tif" || e == L".tiff" || e == L".heic";
+}
+
+// 以 WIC 讀取 EXIF 拍攝日期（DateTimeOriginal → DateTimeDigitized → DateTime）。成功回傳 true。
+static bool ReadExifDate(const fs::path& p, ws& y, ws& mo, ws& d, ws& hms) {
+    static const wchar_t* q[] = {
+        L"/app1/ifd/exif/{ushort=36867}", L"/app1/ifd/exif/{ushort=36868}", L"/app1/ifd/{ushort=306}",
+        L"/ifd/exif/{ushort=36867}", L"/ifd/exif/{ushort=36868}", L"/ifd/{ushort=306}" };
+    HRESULT hi = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    IWICImagingFactory* f = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICMetadataQueryReader* rd = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+        SUCCEEDED(f->CreateDecoderFromFilename(p.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fr->GetMetadataQueryReader(&rd))) {
+        for (auto n : q) {
+            PROPVARIANT v; PropVariantInit(&v);
+            if (SUCCEEDED(rd->GetMetadataByName(n, &v))) {
+                ws t;
+                if (v.vt == VT_LPSTR && v.pszVal) t = AcpToW(v.pszVal);
+                else if (v.vt == VT_LPWSTR && v.pwszVal) t = v.pwszVal;
+                // 格式 YYYY:MM:DD HH:MM:SS
+                if (t.size() >= 19 && iswdigit(t[0]) && t[4] == L':' && t[7] == L':' && t[10] == L' ' && t[13] == L':' && t[16] == L':') {
+                    ws yy = t.substr(0, 4), mm = t.substr(5, 2), dd = t.substr(8, 2);
+                    int day = _wtoi(dd.c_str());
+                    if (yy != L"0000" && ValidMonth(mm) && day >= 1 && day <= 31) {
+                        y = yy; mo = mm; d = dd; hms = t.substr(11, 2) + t.substr(14, 2) + t.substr(17, 2);
+                        ok = true;
+                    }
+                }
+            }
+            PropVariantClear(&v);
+            if (ok) break;
+        }
+    }
+    if (rd) rd->Release(); if (fr) fr->Release(); if (dec) dec->Release(); if (f) f->Release();
+    if (SUCCEEDED(hi)) CoUninitialize();
+    return ok;
+}
+
 static bool OlderThanDays(const fs::path& p, int days) {
     WIN32_FILE_ATTRIBUTE_DATA d;
     if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return false;
@@ -246,7 +295,7 @@ static ws Rel(const fs::path& f, const fs::path& root) {
 
 // 刪除：根目錄與歸檔資料夾內、符合命名規則且修改時間超過 days 日的 .log/.txt
 static void Purge(const fs::path& root, int days, bool dry, Stats& st, const Emit& emit) {
-    static const std::wregex rYM(L"^[0-9]{4}-[0-9]{2}$"), rY(L"^[0-9]{4}$"), rM(L"^[0-9]{2}$");
+    static const std::wregex rYM(L"^[0-9]{4}(\\([0-9]{1,3}\\))?-[0-9]{2}$"), rY(L"^[0-9]{4}(\\([0-9]{1,3}\\))?$"), rM(L"^[0-9]{2}$");
     ws tag = dry ? L"[試跑] " : L"";
     std::vector<fs::path> dirs{ root };
     std::error_code ec;
@@ -288,14 +337,20 @@ static void Purge(const fs::path& root, int days, bool dry, Stats& st, const Emi
     }
 }
 
-static Stats Archive(const ws& rootS, const ws& fmt, const ws& conflict, bool dry, int delDays, bool scan, const Emit& emit) {
-    static const std::wregex rY(L"^[0-9]{4}$");
+// 年份資料夾名稱：西元年；啟用時加註民國年，如 2024(113)。西元 1911 年以前不加註。
+static ws YearLabel(const ws& y, bool roc) {
+    int n = _wtoi(y.c_str()) - 1911;
+    return (roc && n >= 1) ? y + L"(" + std::to_wstring(n) + L")" : y;
+}
+
+static Stats Archive(const ws& rootS, const ws& fmt, const ws& conflict, bool dry, int delDays, bool scan, bool photoOn, bool roc, const Emit& emit) {
+    static const std::wregex rY(L"^[0-9]{4}(\\([0-9]{1,3}\\))?$");
     Stats st;
     fs::path root(rootS);
     ws tag = dry ? L"[試跑] " : L"";
     LogLine(L"=== 開始歸檔 path=" + rootS + L" format=" + fmt + L" conflict=" + conflict +
             L" dry=" + (dry ? L"1" : L"0") + L" deleteDays=" + std::to_wstring(delDays) +
-            L" scanYears=" + (scan ? L"1" : L"0") + L" ===", emit);
+            L" scanYears=" + (scan ? L"1" : L"0") + L" photoExif=" + (photoOn ? L"1" : L"0") + L" roc=" + (roc ? L"1" : L"0") + L" ===", emit);
 
     std::vector<fs::path> files, yearDirs;
     std::error_code ec;
@@ -316,19 +371,34 @@ static Stats Archive(const ws& rootS, const ws& fmt, const ws& conflict, bool dr
     std::sort(files.begin(), files.end());
 
     for (auto& f : files) {
-        if (!IsTarget(f)) continue;
+        bool photo = photoOn && IsPhoto(f);
+        if (!photo && !IsTarget(f)) continue;
         ws name = f.filename().wstring();
         ws label = Rel(f, root);
         bool fromYearDir = (label != name);
-        ws y, mo;
-        if (!Classify(name, y, mo)) {
+        ws y, mo, dd, hms;
+        bool renamed = false;
+        if (photo && ReadExifDate(f, y, mo, dd, hms)) renamed = true;
+        else if (!Classify(name, y, mo)) {
             if (fromYearDir) continue;   // 年份資料夾內不符規則者：不計、不記
             st.skipped++;
-            LogLine(tag + L"略過(不符規則): " + label, emit);
+            LogLine(tag + (photo ? L"略過(照片無EXIF日期): " : L"略過(不符規則): ") + label, emit);
             continue;
         }
-        ws rel = (fmt == L"flat") ? (y + L"-" + mo) : (y + L"\\" + mo);
+        ws yl = YearLabel(y, roc);
+        ws rel = (fmt == L"flat") ? (yl + L"-" + mo) : (yl + L"\\" + mo);
         fs::path destDir = root / rel, dest = destDir / name;
+        if (renamed) {
+            // 年.月.日-時分秒.副檔名；同秒不同內容的照片加 -2、-3…；同大小視為重複，依「同名檔案」設定處理
+            ws base = y + L"." + mo + L"." + dd + L"-" + hms, ext = f.extension().wstring();
+            std::error_code es;
+            for (int n = 1; n < 1000; ++n) {
+                ws nm = base + (n == 1 ? L"" : L"-" + std::to_wstring(n)) + ext;
+                dest = destDir / nm;
+                if (!fs::exists(dest, es)) break;
+                if (fs::file_size(dest, es) == fs::file_size(f, es)) break;
+            }
+        }
         std::error_code e1;
         bool exists = fs::exists(dest, e1);
         if (exists && conflict != L"overwrite") {
@@ -348,7 +418,7 @@ static Stats Archive(const ws& rootS, const ws& fmt, const ws& conflict, bool dr
             if (e2) { st.error++; LogLine(L"錯誤: " + label + L": " + ErrMsg(e2), emit); continue; }
         }
         st.moved++;
-        LogLine(tag + L"搬移" + (exists ? L"(覆蓋)" : L"") + L": " + label + L" -> " + rel, emit);
+        LogLine(tag + L"搬移" + (exists ? L"(覆蓋)" : L"") + L": " + label + L" -> " + rel + (renamed ? L"\\" + dest.filename().wstring() : L""), emit);
     }
     if (delDays > 0) Purge(root, delDays, dry, st, emit);
     LogLine(L"=== 完成 已搬移=" + std::to_wstring(st.moved) + L" 略過=" + std::to_wstring(st.skipped) +
@@ -424,7 +494,7 @@ static ws CheckEnvironment() {
 // CLI
 // ====================================================================
 static int RunCli(int argc, wchar_t** argv) {
-    std::vector<ws> paths; ws fmt = L"nested", conflict = L"skip"; int days = 0; bool scan = false;
+    std::vector<ws> paths; ws fmt = L"nested", conflict = L"skip"; int days = 0; bool scan = false, photo = false, roc = false;
     for (int i = 1; i < argc; ++i) {
         ws a = argv[i];
         auto next = [&](ws& out) { if (i + 1 >= argc) return false; out = argv[++i]; return true; };
@@ -434,6 +504,8 @@ static int RunCli(int argc, wchar_t** argv) {
         else if (a == L"--conflict") { if (!next(conflict)) return 2; }
         else if (a == L"--delete-days") { if (!next(v)) return 2; days = std::max(0, _wtoi(v.c_str())); }
         else if (a == L"--scan-years") scan = true;
+        else if (a == L"--photo-exif") photo = true;
+        else if (a == L"--roc-year") roc = true;
         else if (a == L"--silent") {}
         else { LogLine(L"錯誤: 未知參數: " + a, nullptr); return 2; }
     }
@@ -444,7 +516,7 @@ static int RunCli(int argc, wchar_t** argv) {
     for (auto& p : paths) {   // 逐一處理；某資料夾無效不影響其他
         std::error_code ec;
         if (!fs::is_directory(fs::path(p), ec)) { LogLine(L"錯誤: 無效的 --path: " + p, nullptr); rc = std::max(rc, 2); continue; }
-        Stats st = Archive(p, fmt, conflict, false, days, scan, nullptr);
+        Stats st = Archive(p, fmt, conflict, false, days, scan, photo, roc, nullptr);
         if (st.error > 0) rc = std::max(rc, 1);
     }
     return rc;
@@ -456,7 +528,7 @@ static int RunCli(int argc, wchar_t** argv) {
 enum {
     ID_TAB = 100, ID_LST_PATHS, ID_ED_PATH, ID_BTN_BROWSE, ID_BTN_ADD, ID_BTN_UPD, ID_BTN_REM,
     ID_RB_NESTED, ID_RB_FLAT, ID_RB_SKIP, ID_RB_OVER,
-    ID_CHK_SCAN, ID_CHK_DEL, ID_ED_DAYS, ID_CHK_DRY,
+    ID_CHK_SCAN, ID_CHK_DEL, ID_ED_DAYS, ID_CHK_DRY, ID_CHK_PHOTO, ID_CHK_ROC,
     ID_CHK_SCHED, ID_RB_DAILY, ID_RB_WEEKLY, ID_RB_MONTHLY, ID_CB_WEEK, ID_CB_DAY, ID_ED_TIME, ID_CHK_AUTO,
     ID_BTN_RUN, ID_BTN_SAVE, ID_LBL_STAT, ID_ED_LOG,
     ID_LBL_PATHS, ID_LBL_FMT, ID_LBL_CONF, ID_LBL_TYPE, ID_LBL_WEEK, ID_LBL_DAY, ID_LBL_TIME, ID_LBL_NEXT,
@@ -545,6 +617,8 @@ static Config Collect() {
     c.conflict = Checked(ID_RB_OVER) ? L"overwrite" : L"skip";
     c.dryRun = Checked(ID_CHK_DRY);
     c.scanYears = Checked(ID_CHK_SCAN);
+    c.photoExif = Checked(ID_CHK_PHOTO);
+    c.rocYear = Checked(ID_CHK_ROC);
     c.deleteOld = Checked(ID_CHK_DEL);
     c.deleteDays = _wtoi(GetText(Ctl(ID_ED_DAYS)).c_str());
     c.schedOn = Checked(ID_CHK_SCHED);
@@ -561,7 +635,7 @@ static void Apply(const Config& c) {
     for (auto& p : c.paths) SendMessageW(Ctl(ID_LST_PATHS), LB_ADDSTRING, 0, (LPARAM)p.c_str());
     SetChecked(ID_RB_NESTED, c.format != L"flat"); SetChecked(ID_RB_FLAT, c.format == L"flat");
     SetChecked(ID_RB_SKIP, c.conflict != L"overwrite"); SetChecked(ID_RB_OVER, c.conflict == L"overwrite");
-    SetChecked(ID_CHK_DRY, c.dryRun); SetChecked(ID_CHK_SCAN, c.scanYears); SetChecked(ID_CHK_DEL, c.deleteOld);
+    SetChecked(ID_CHK_DRY, c.dryRun); SetChecked(ID_CHK_SCAN, c.scanYears); SetChecked(ID_CHK_PHOTO, c.photoExif); SetChecked(ID_CHK_ROC, c.rocYear); SetChecked(ID_CHK_DEL, c.deleteOld);
     SetWindowTextW(Ctl(ID_ED_DAYS), std::to_wstring(c.deleteDays).c_str());
     SetChecked(ID_CHK_SCHED, c.schedOn);
     SetChecked(ID_RB_DAILY, c.schedType == L"daily"); SetChecked(ID_RB_WEEKLY, c.schedType == L"weekly");
@@ -642,7 +716,7 @@ static void RunArchive(bool interactive) {
     Stats tot; int cnt = 0;
     Emit emit = [&](const ws& l) { AppendLog(l); if (interactive && (++cnt % 25 == 0)) Pump(); };
     for (auto& p : c.paths) {
-        Stats s = Archive(p, c.format, c.conflict, c.dryRun, days, c.scanYears, emit);
+        Stats s = Archive(p, c.format, c.conflict, c.dryRun, days, c.scanYears, c.photoExif, c.rocYear, emit);
         tot.moved += s.moved; tot.skipped += s.skipped; tot.deleted += s.deleted; tot.error += s.error;
     }
     ws st = L"已搬移: " + std::to_wstring(tot.moved) + L"   略過: " + std::to_wstring(tot.skipped) +
@@ -769,11 +843,13 @@ static void BuildUi() {
     Mk(L"BUTTON", L"略過不處理（預設）", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 130, 212, 250, 26, ID_RB_SKIP, &g_grp0);
     Mk(L"BUTTON", L"覆蓋同名檔案", BS_AUTORADIOBUTTON, 390, 212, 200, 26, ID_RB_OVER, &g_grp0);
 
-    Mk(L"BUTTON", L"也掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 246, 420, 26, ID_CHK_SCAN, &g_grp0);
+    Mk(L"BUTTON", L"也掃描已存在的年份資料夾 (YYYY)", BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 130, 246, 300, 26, ID_CHK_SCAN, &g_grp0);
+    Mk(L"BUTTON", L"年資料夾加註民國年 2024(113)", BS_AUTOCHECKBOX | WS_TABSTOP, 440, 246, 280, 26, ID_CHK_ROC, &g_grp0);
     Mk(L"BUTTON", L"刪除修改時間超過", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 280, 175, 26, ID_CHK_DEL, &g_grp0);
     Mk(L"EDIT", L"30", WS_BORDER | ES_CENTER | ES_NUMBER | WS_TABSTOP, 308, 280, 50, 26, ID_ED_DAYS, &g_grp0);
     Mk(L"STATIC", L"日的 .log/.txt（永久刪除）", SS_CENTERIMAGE, 366, 280, 340, 26, ID_LBL_DELTXT, &g_grp0);
-    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 314, 300, 26, ID_CHK_DRY, &g_grp0);
+    Mk(L"BUTTON", L"模擬試跑 (Dry Run)", BS_AUTOCHECKBOX | WS_TABSTOP, 130, 314, 190, 26, ID_CHK_DRY, &g_grp0);
+    Mk(L"BUTTON", L"照片依 EXIF 拍攝日期歸檔並改名", BS_AUTOCHECKBOX | WS_TABSTOP, 330, 314, 390, 26, ID_CHK_PHOTO, &g_grp0);
 
     // ---- 分頁二：排程與啟動 ----
     Mk(L"BUTTON", L"啟用內建排程（排程啟用時，按關閉會縮小至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 56, 600, 26, ID_CHK_SCHED, &g_grp1);

@@ -51,6 +51,8 @@ AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested 
 | `--conflict skip\|overwrite` | 同名檔案處理，預設 `skip` |
 | `--delete-days N` | 刪除修改時間超過 N 日的檔案，`0` 或省略為不刪除 |
 | `--scan-years` | 也掃描已存在的 `YYYY` 年份資料夾 |
+| `--roc-year` | 年份資料夾加註民國年，如 `2024(113)`、`2024(113)-05` |
+| `--photo-exif` | 照片（`.jpg/.jpeg/.tif/.tiff/.heic`）依 EXIF 拍攝日期歸檔並改名為 `YYYY.MM.DD-HHMMSS.副檔名` |
 | `--silent` | 保留相容；結果只寫入紀錄檔 |
 
 結束碼：`0` 正常、`1` 有處理錯誤、`2` 參數或資料夾無效。

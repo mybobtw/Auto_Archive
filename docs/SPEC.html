@@ -238,6 +238,15 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 </ul></li>
 <li><strong>試跑</strong>：只記錄與計數，不建立資料夾、不搬移、不刪除。記錄加 <code>[試跑] </code> 前綴。</li>
 <li><strong>錯誤隔離</strong>：建立資料夾、刪除目的檔、搬移任一步失敗（例如檔案被占用）時，<code>error++</code>、記錄 <code>錯誤: &lt;相對路徑&gt;: &lt;系統訊息&gt;</code>，繼續下一筆。</li>
+<li><strong>照片 EXIF 改名</strong>（選項，預設關；GUI「照片依 EXIF 拍攝日期歸檔並改名」、CLI <code>--photo-exif</code>、XML <code>&lt;PhotoExif&gt;</code>）：<ul>
+<li>對象：<code>.jpg</code>、<code>.jpeg</code>、<code>.tif</code>、<code>.tiff</code>、<code>.heic</code>（不分大小寫）。<code>.heic</code> 需系統已安裝 HEIF 轉碼器，否則讀不到 EXIF。</li>
+<li>以 WIC 讀取拍攝日期，順序為 DateTimeOriginal、DateTimeDigitized、DateTime。</li>
+<li>有日期：以該日期決定 <code>YYYY\MM</code>（或 <code>YYYY-MM</code>），檔名改為 <code>YYYY.MM.DD-HHMMSS.&lt;原副檔名&gt;</code>。</li>
+<li>同名且大小不同（例如同一秒連拍）：加 <code>-2</code>、<code>-3</code>…。同名且大小相同視為重複，依「同名檔案」設定略過或覆蓋。</li>
+<li>無 EXIF 日期：先嘗試檔名規則；仍不符則在根目錄記錄 <code>略過(照片無EXIF日期)</code>。</li>
+<li>照片不納入過期刪除（<code>Purge</code>）。<code>.log</code>、<code>.txt</code> 處理不變。</li>
+</ul></li>
+<li><strong>民國年資料夾</strong>（選項，預設關；GUI「年資料夾加註民國年」、CLI <code>--roc-year</code>、XML <code>&lt;RocYear&gt;</code>）：年份資料夾名稱改為 <code>西元年(民國年)</code>，民國年 = 西元年 − 1911。例：<code>2024(113)\05</code>（兩層）、<code>2024(113)-05</code>（單層）。西元 1911 年以前不加註。掃描年份資料夾與過期刪除同時接受 <code>YYYY</code> 與 <code>YYYY(民國年)</code>。已存在的舊 <code>YYYY</code> 資料夾不會被改名或合併。</li>
 </ol>
 <h3>3.3 過期刪除（<code>Purge</code>）</h3>
 <ol>
@@ -262,6 +271,8 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
   &lt;Conflict&gt;skip&lt;/Conflict&gt;                   &lt;!-- skip | overwrite --&gt;
   &lt;DryRun&gt;false&lt;/DryRun&gt;
   &lt;ScanYearFolders&gt;false&lt;/ScanYearFolders&gt;
+  &lt;PhotoExif&gt;false&lt;/PhotoExif&gt;
+  &lt;RocYear&gt;false&lt;/RocYear&gt;
   &lt;DeleteOld&gt;false&lt;/DeleteOld&gt;
   &lt;DeleteDays&gt;30&lt;/DeleteDays&gt;                 &lt;!-- 0 ~ 36500 --&gt;
   &lt;ScheduleEnabled&gt;false&lt;/ScheduleEnabled&gt;
@@ -319,6 +330,8 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <tr><td><code>--conflict skip|overwrite</code></td><td>同名處理</td><td><code>skip</code></td></tr>
 <tr><td><code>--delete-days &lt;N&gt;</code></td><td>刪除超過 N 日的檔案</td><td><code>0</code>（負數視為 <code>0</code>）</td></tr>
 <tr><td><code>--scan-years</code></td><td>也掃描 <code>YYYY</code> 年份資料夾</td><td>關</td></tr>
+<tr><td><code>--roc-year</code></td><td>年份資料夾加註民國年（見 3.2 第 8 點）</td><td>關</td></tr>
+<tr><td><code>--photo-exif</code></td><td>啟用照片 EXIF 歸檔與改名（見 3.2 第 7 點）</td><td>關</td></tr>
 <tr><td><code>--silent</code></td><td>保留相容旗標，無作用（CLI 本來就無視窗）</td><td>—</td></tr>
 <tr><td><code>--tray</code></td><td>僅限單獨使用：GUI 並隱藏至系統匣</td><td>—</td></tr>
 </tbody>

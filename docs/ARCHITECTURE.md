@@ -1,215 +1,217 @@
 # Auto_Archive 系統架構文件
 
-> 依據現行實作 [AutoArchive.cs](AutoArchive.cs)、[build.cmd](build.cmd)、[AutoArchive.xml](AutoArchive.xml)、[README.md](README.md) 與 git 歷史整理。  
-> 舊版 Python 原型（`auto_archive.py`、`config.json`、`auto_archive.exe`）僅於演進脈絡提及，非現行主力架構。
+> 依據現行 C++ 實作 [AutoArchive.cpp](../AutoArchive.cpp)、[build.cmd](../build.cmd)、[README.md](../README.md) 與 git 歷史整理（版本 `20261216` 之後）。  
+> 功能細節見 [SPEC.md](SPEC.md)，變更歷程見 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
 ## 1. 架構目標與設計原則
 
-- **單一可執行檔部署**：全邏輯集中於單一 C# 5 原始碼檔 [AutoArchive.cs](AutoArchive.cs)，透過 Windows 內建 .NET Framework 4 `csc.exe`（`/platform:x64`）編譯為單一 x64（PE32+）`AutoArchive.exe`，無 NuGet 或第三方函式庫相依。
-- **雙模式入口（Dual-Mode Entrypoint）**：同一支執行檔依據命令列引數長度切換互動式 GUI 與排程用無頭 CLI。
-- **就地設定與紀錄**：設定檔（`AutoArchive.xml`）與紀錄檔（`archive_history.log`）皆錨定於 `Application.ExecutablePath` 所在目錄（`Core.BaseDir`），避免工作目錄變動造成排程讀寫錯位。
-- **容錯優先**：單檔搬移或刪除失敗時記錄錯誤並繼續下一筆，不中斷整體歸檔批次。
+- **單一可執行檔、零執行期相依**：全部邏輯在單一原始檔 `AutoArchive.cpp`，以 MSVC 編譯為 x64 的 `AutoArchive_x64.exe`，`/MT` 靜態連結，只使用 Win32 API 與 C++17 標準函式庫。
+- **雙模式入口**：同一支執行檔依命令列切換 GUI 與無頭 CLI（`wWinMain`）。
+- **就地設定與紀錄**：`AutoArchive.xml` 與 `archive_history.log` 錨定於 exe 所在資料夾（`g_baseDir`），不受工作目錄影響。
+- **排程在程式內**：以主視窗計時器驅動；為了不錯過排程，排程啟用時關閉視窗只會縮小到系統匣，而不是結束程式。
+- **容錯優先**：單檔失敗時記錄並繼續，不中斷整批。
+- **歸檔核心與介面分離**：`Archive`、`Purge`、`Classify` 不依賴 GUI，以 `Emit` 回呼輸出紀錄，GUI 與 CLI 共用。
 
 ---
 
-## 2. 系統邊界與外部相依（Context）
+## 2. 系統邊界（Context）
 
 ```mermaid
 flowchart LR
-    User["使用者"] -->|"無參數啟動 / 操作"| App["AutoArchive.exe"]
-    TaskSched["Windows 工作排程器 (AutoArchiveFiles)"] -->|"--silent --path ... 觸發"| App
+    User["使用者"] -->|"操作 GUI / 系統匣"| App["AutoArchive_x64.exe"]
+    Ext["手動或外部排程"] -->|"--silent --path ..."| App
+    Boot["Windows 登入"] -->|"HKCU Run: --tray"| App
     App <-->|"讀寫設定"| Xml["AutoArchive.xml"]
     App -->|"附加寫入 UTF-8"| Log["archive_history.log"]
-    App -->|"建立 / 刪除排程 (/Create, /Delete)"| Schtasks["schtasks.exe"]
-    Schtasks -->|"註冊任務"| TaskSched
-    App <-->|"掃描 / 搬移 / 永久刪除 .log .txt"| FS["本地檔案系統 (目標資料夾)"]
+    App -->|"寫入 / 刪除 Run 值"| Reg["登錄檔 HKCU"]
+    App <-->|"掃描 / 搬移 / 永久刪除 .log .txt"| FS["本地檔案系統"]
+    App -->|"Shell_NotifyIcon"| Tray["系統匣"]
 ```
 
-### 外部系統邊界
-
-| 介面對象 | 互動方式 | 資料流向 | 備註 |
-|---|---|---|---|
-| 使用者 | WinForms (`MainForm`) | 雙向 | 選擇資料夾、設定規則、預覽與手動執行 |
-| Windows 工作排程器 | `schtasks.exe` 子程序 | 雙向 | 任務名固定為 `AutoArchiveFiles`，依 OEM CodePage 解碼輸出 |
-| 本地檔案系統 | `System.IO` (`Directory` / `File`) | 讀寫與刪除 | 掃描根目錄或 `YYYY` 夾，建立 `YYYY\MM` 或 `YYYY-MM` |
-| 設定與紀錄檔 | `XDocument` / `File.AppendAllText` | 讀寫 / 附加 | 皆固定存於 `Core.BaseDir`（exe 同目錄） |
+| 介面對象 | 互動方式 | 備註 |
+|---|---|---|
+| 使用者 | Win32 視窗、系統匣選單 | 自繪頁籤與按鈕 |
+| 檔案系統 | `std::filesystem` + `GetFileAttributesExW` | 搬移用 `fs::rename`，刪除用 `fs::remove` |
+| 設定／紀錄 | `std::ifstream` / `std::ofstream` | UTF-8，皆在 exe 資料夾 |
+| 登錄檔 | `RegSetValueExW` / `RegDeleteValueW` | 僅 `HKCU\...\Run\AutoArchive` |
+| 系統匣 | `Shell_NotifyIconW` | 以 `TaskbarCreated` 訊息在 Explorer 重啟後重建 |
 
 ---
 
-## 3. 元件與程式碼結構
+## 3. 程式碼結構
 
-[AutoArchive.cs](AutoArchive.cs) 內部採三層分離（單檔內以 `class` / `static class` 切分職責）：
+`AutoArchive.cpp` 以區段切分職責（由上而下，後者可呼叫前者）：
 
 ```mermaid
-classDiagram
-    class Program {
-        +Main(string[] args) int
-        -RunCli(string[] a) int
-    }
-    class MainForm {
-        -ListBox lbPaths
-        -TextBox tbDays, tbTime, tbLog
-        -Collect() Config
-        -Valid(Config c) bool
-        -Emit(string line)
-        -RunClick(sender, e)
-        -AddTask(sender, e)
-        -DelTask(sender, e)
-    }
-    class Core {
-        +string ExePath, BaseDir, ConfigPath, LogPath
-        +Load() Config
-        +Save(Config c) bool
-        +Log(string msg, Action~string~ emit)
-        +Classify(string name, out year, out month) bool
-        +Archive(root, fmt, conflict, dry, deleteDays, scanYears, emit) Stats
-        +Register(paths, fmt, conflict, hhmm, deleteDays, scanYears, monthly, day, out output) bool
-        +Remove(out output) bool
-        -Purge(root, days, dry, st, emit)
-        -RunSchtasks(args, out output) bool
-    }
-    class Config {
-        +List~string~ Paths
-        +bool ScanYears, Monthly, DryRun, DeleteOld
-        +int MonthDay, DeleteDays
-        +string Format, Conflict, Time
-    }
-    class Stats {
-        +int Moved, Skipped, Deleted, Error
-    }
-
-    Program --> MainForm : "args.Length == 0"
-    Program --> Core : "RunCli 呼叫 Archive / Log"
-    MainForm --> Core : "呼叫 Load/Save/Archive/Register/Remove"
-    MainForm ..> Config : "組裝與驗證"
-    Core ..> Config : "序列化 AutoArchive.xml"
-    Core ..> Stats : "回傳統計"
+flowchart TB
+    U["共用工具<br/>UTF-8/ACP 轉換、ReadText/WriteText、ToLower"] --> C["設定<br/>Config、LoadConfig、SaveConfig（簡易 XML）"]
+    C --> L["紀錄<br/>LogLine"]
+    L --> A["歸檔核心<br/>Classify、IsTarget、Archive、Purge"]
+    A --> S["排程與系統<br/>ScheduleDue、NextRun、ApplyAutostart、CheckEnvironment"]
+    S --> CLI["CLI<br/>RunCli"]
+    S --> G["GUI<br/>BuildUi、WndProc、RunArchive、SaveAll、Tray"]
+    CLI --> M["wWinMain：模式分派"]
+    G --> M
 ```
 
 ### 職責分工
 
-| 型別 | 層級 | 職責 |
+| 區段 | 主要符號 | 職責 |
 |---|---|---|
-| `Program` | 入口分派層 | 解析 `Main(args)`；無引數啟動 WinForms，有引數則解析 CLI 旗標並迭代多路徑呼叫 `Core.Archive`。 |
-| `MainForm` | 表現層 (GUI) | 渲染 WinForms 表單、驗證輸入、彈出刪除確認對話框、透過 `Emit` 委派即時刷新 `tbLog`，並於操作時觸發 `Collect()` 存檔。 |
-| `Core` | 核心領域與基礎設施層 | 承擔 XML 設定讀寫、UTF-8 日誌附加、正則檔名分類、檔案搬移與過期清理、以及 `schtasks` 子程序封裝。 |
-| `Config` / `Stats` | 資料傳輸物件 (DTO) | 承載組態狀態與單次/累計歸檔統計計數。 |
+| 共用工具 | `Utf8ToW`、`WToUtf8`、`AcpToW`、`ErrMsg` | 編碼轉換；系統錯誤訊息以 ACP 轉寬字元 |
+| 設定 | `Config`、`LoadConfig`、`SaveConfig`、`GetTag` | 以字串搜尋讀取、手寫輸出 XML；欄位缺漏用預設值 |
+| 紀錄 | `LogLine` | 附加寫入檔案，並呼叫 `Emit` 回呼（GUI 顯示用） |
+| 歸檔核心 | `Classify`、`Archive`、`Purge` | 檔名日期解析、搬移、過期刪除；回傳 `Stats` |
+| 排程與系統 | `ScheduleDue`、`NextRun`、`ApplyAutostart`、`CheckEnvironment` | 觸發判斷、下次時間計算、開機啟動、環境檢查 |
+| CLI | `RunCli` | 解析參數、逐一處理 `--path`、回傳結束碼 |
+| GUI | `BuildUi`、`WndProc`、`RunArchive`、`SaveAll`、`TrayAdd/Remove` | 視窗、自繪控制項、系統匣、計時器 |
+| 入口 | `wWinMain`、`RunGui` | 決定路徑全域變數、分派 GUI／CLI、單一執行個體 |
 
-### 演進脈絡
-- **第一代原型**（未追蹤）：[auto_archive.py](auto_archive.py)（Tkinter + [config.json](config.json) + PyInstaller 13.9 MB 單檔），僅支援單一資料夾與每日排程。
-- **現行架構**（git 追蹤）：[AutoArchive.cs](AutoArchive.cs) 重寫為 C# 5 WinForms（30 KB 單檔），新增多資料夾、年份資料夾掃描（`--scan-years`）、每月排程（1~28 日）、刪除二次確認與「儲存設定」按鈕。兩者共用相同排程名稱 `AutoArchiveFiles` 與日誌檔名 `archive_history.log`。
+### 全域狀態（僅 GUI 使用）
 
----
-
-## 4. 雙模式執行流程
-
-```mermaid
-sequenceDiagram
-    participant OS as Windows / 排程器
-    participant P as Program.Main
-    participant UI as MainForm (GUI)
-    participant C as Core
-    participant IO as 檔案系統 / schtasks
-
-    alt args.Length == 0 (互動模式)
-        OS->>P: 啟動 AutoArchive.exe
-        P->>UI: Application.Run(new MainForm())
-        UI->>C: Core.Load()
-        C-->>UI: Config (失敗則用預設值)
-        Note over UI: 使用者按「開始歸檔」
-        UI->>UI: Collect() → Core.Save() → Valid()
-        loop 每個目標資料夾 p in c.Paths
-            UI->>C: Core.Archive(p, ..., Emit)
-            C->>IO: 掃描、搬移、Purge 刪除
-            C-->>UI: Emit(logLine) + Application.DoEvents()
-            C-->>UI: Stats
-        end
-    else args.Length > 0 (排程 / CLI 模式)
-        OS->>P: AutoArchive.exe --silent --path ...
-        P->>P: RunCli(args) 解析與檢驗
-        loop 每個 --path
-            alt 目錄不存在
-                P->>C: Core.Log("錯誤: 無效的 --path")
-                Note over P: rc = max(rc, 2)，繼續下一個
-            else 目錄存在
-                P->>C: Core.Archive(p, fmt, conflict, false, days, scan, null)
-                C->>IO: 掃描、搬移、Purge 刪除
-                C-->>P: Stats (Error > 0 則 rc = max(rc, 1))
-            end
-        end
-        P-->>OS: Exit Code (0 / 1 / 2)
-    end
-```
+`g_hwnd`（主視窗）、`g_tab`、`g_font`（14px）、`g_icon`、`g_grp0/g_grp1`（兩個分頁的控制項群組，切頁時顯示／隱藏）、`g_running`（歸檔中旗標）、`g_trayOn`、`g_quit`（真正結束旗標）、`g_lastKey`（排程去重鍵）。
 
 ---
 
-## 5. 核心歸檔與清理管線（`Core.Archive` / `Core.Purge`）
+## 4. 執行流程
+
+### 4.1 啟動分派
 
 ```mermaid
 flowchart TD
-    A["開始 Core.Archive(root)"] --> B["收集 root 第一層檔案"]
-    B --> C{"scanYears == true?"}
+    A["wWinMain"] --> B["取得 exe 路徑，決定 g_baseDir / 設定 / 紀錄路徑"]
+    B --> C{"參數"}
+    C -- "無參數" --> G["RunGui(顯示視窗)"]
+    C -- "僅 --tray" --> T["RunGui(隱藏至系統匣)"]
+    C -- "其他" --> L["RunCli"]
+    G --> M{"Mutex 已存在?"}
+    T --> M
+    M -- "是" --> W["喚醒既有視窗並結束"]
+    M -- "否" --> E["CheckEnvironment → 建立視窗 → LoadConfig/Apply → SetTimer 15s → 訊息迴圈"]
+    L --> R["回傳結束碼 0/1/2"]
+```
+
+### 4.2 GUI 手動歸檔與排程觸發
+
+```mermaid
+sequenceDiagram
+    participant U as 使用者
+    participant W as WndProc
+    participant R as RunArchive
+    participant C as Archive / Purge
+    participant IO as 檔案系統
+
+    alt 按「開始歸檔」
+        U->>W: BN_CLICKED(ID_BTN_RUN)
+        W->>W: SaveAll(false)
+        W->>R: RunArchive(interactive=true)
+        R->>R: Collect → Validate → 刪除二次確認
+    else 計時器 (每 15 秒)
+        W->>W: Collect → ScheduleDue? 且 g_lastKey 不同
+        W->>R: RunArchive(interactive=false)
+    end
+    loop 每個目標資料夾
+        R->>C: Archive(path, ..., emit)
+        C->>IO: 掃描、搬移、(Purge) 刪除
+        C-->>R: LogLine → emit → AppendLog（每 25 行 Pump 訊息）
+        C-->>R: Stats
+    end
+    R->>W: 更新統計列、解除按鈕停用
+```
+
+互動式執行會先清空紀錄框並顯示刪除確認；非互動式（排程、系統匣）沿用目前控制項內容且不確認。
+
+### 4.3 視窗關閉與系統匣
+
+```mermaid
+stateDiagram-v2
+    [*] --> 顯示中
+    顯示中 --> 顯示中: 歸檔進行中按關閉（忽略）
+    顯示中 --> 系統匣: 按關閉 且 排程已啟用（SaveAll 後 HideToTray）
+    顯示中 --> [*]: 按關閉 且 排程未啟用
+    系統匣 --> 顯示中: 雙擊圖示 / 選單「開啟視窗」
+    系統匣 --> 系統匣: 選單「立即執行歸檔」/ 計時器觸發排程
+    系統匣 --> [*]: 選單「結束程式」
+```
+
+---
+
+## 5. 歸檔與清理管線（`Archive` / `Purge`）
+
+```mermaid
+flowchart TD
+    A["Archive(root)"] --> B["收集 root 第一層一般檔案"]
+    B --> C{"scanYears?"}
     C -- "是" --> D["加入 root\\YYYY 第一層檔案"]
-    C -- "否" --> E["依路徑不分大小寫排序"]
+    C -- "否" --> E["依路徑排序"]
     D --> E
-    E --> F{"逐檔檢查 IsTarget(.log/.txt 且非 archive_history.log)"}
+    E --> F{"逐檔: IsTarget?"}
     F -- "否" --> F
-    F -- "是" --> G["Classify(name): R1 → R2 → R3 + ValidMonth(01~12)"]
-    G -- "失敗" --> H{"位於 root 根目錄?"}
-    H -- "是" --> I["Skipped++ & Log 略過"]
-    H -- "否 (年份夾)" --> F
-    G -- "成功 (Y, M)" --> J["計算目標目錄: YYYY\\MM (nested) 或 YYYY-MM (flat)"]
+    F -- "是" --> G["Classify: 規則 1 → 2 → 3 + 月份 01~12"]
+    G -- "失敗" --> H{"在 root 根目錄?"}
+    H -- "是" --> I["skipped++ 並記錄"]
+    H -- "否" --> F
+    G -- "成功" --> J["目的: YYYY\\MM 或 YYYY-MM"]
     J --> K{"目的檔存在?"}
-    K -- "是 且 conflict == skip" --> L["Skipped++ & Log 略過"]
-    K -- "否 或 overwrite" --> M{"dry == false?"}
-    M -- "是" --> N["CreateDirectory → 若存在先 File.Delete → File.Move"]
-    M -- "否" --> O["僅累計 Moved++ & 記錄 [試跑]"]
+    K -- "是且 skip" --> L["skipped++ 並記錄"]
+    K -- "否或 overwrite" --> M{"dry?"}
+    M -- "否" --> N["create_directories → (存在則 remove) → rename"]
+    M -- "是" --> O["moved++ 並記錄 [試跑]"]
     N --> O
-    O --> P{"全部檔案完成且 deleteDays > 0?"}
-    P -- "是" --> Q["Core.Purge: 掃描 root、YYYY-MM、YYYY\\MM"]
-    Q --> R["篩選 IsTarget && Classify && LastWriteTime < cutoff"]
-    R --> S["非 dry 時執行 File.Delete (永久刪除)"]
-    P -- "否" --> T["記錄完成統計並回傳 Stats"]
-    S --> T
+    O --> P{"全部完成且 deleteDays > 0?"}
+    P -- "是" --> Q["Purge: root、YYYY-MM、YYYY\\MM；IsTarget 且 Classify 且 mtime 超過 N 日 → remove"]
+    P -- "否" --> T["記錄完成並回傳 Stats"]
+    Q --> T
 ```
+
+任何一步失敗（建立資料夾、刪除目的檔、搬移、刪除）皆 `error++` 並記錄，流程繼續下一檔。
 
 ---
 
-## 6. 資料與持久化架構
+## 6. 資料與持久化
 
-### 6.1 `Config` 生命週期
-- **單一事實來源（GUI）**：`MainForm` 控制項即時持有使用者狀態；每當觸發 `Browse`、`RemovePath`、`SaveClick`、`RunClick`、`AddTask` 或 `FormClosing`，皆呼叫 `Collect()` 將控制項狀態收集為 `Config` 並寫入 `AutoArchive.xml`。
-- **CLI 與 XML 解耦**：CLI 模式不讀取 `AutoArchive.xml`，完全依賴執行當下傳入的命令列參數；參數由 `Core.Register` 在註冊排程當下固化進 Windows 工作排程指令字串。
-
-### 6.2 日誌與統計匯流
-- 所有日誌皆經由 `Core.Log(msg, emit)` 雙路輸出：
-  1. 附加寫入 `Core.LogPath`（`archive_history.log`，無 BOM UTF-8）。
-  2. 若傳入非 `null` 之 `emit` 回呼（GUI 傳入 `MainForm.Emit`；CLI 固定傳 `null`），同步更新 `tbLog`。
-- `MainForm.RunClick` 對多個資料夾逐一呼叫 `Core.Archive`，並在 UI 端累加各次 `Stats` 更新 `lbStat`。
+- **設定來源**：GUI 控制項是即時狀態。`Collect()` 把控制項讀成 `Config`；`SaveAll()` 再寫入 `AutoArchive.xml` 並套用開機自動啟動。排程計時器與手動執行都用 `Collect()` 的結果，因此未儲存的修改也會生效。
+- **CLI 與 XML 解耦**：CLI 不讀設定檔，完全依參數。
+- **紀錄匯流**：所有訊息經 `LogLine`，同時寫檔並（若有）呼叫 `Emit`。GUI 的 `Emit` 追加到紀錄框，超過 200000 字元時先清空。
+- **排程狀態**：只有記憶體中的 `g_lastKey`；程式重啟後不保留，也不補跑。
 
 ---
 
-## 7. 排程整合架構
+## 7. 建置、版本與簽章
 
+```mermaid
+flowchart LR
+    F["findvs.ps1<br/>vswhere → vcvars64"] --> V["genver.ps1<br/>version.h = YYYYMMDD_HHMMSS"]
+    V --> RC["rc<br/>icon + manifest + 版本資訊"]
+    RC --> CL["cl /MT /O2 /std:c++17<br/>/MACHINE:X64 /SUBSYSTEM:WINDOWS"]
+    CL --> S["sign.ps1<br/>CN=AutoArchive Self-Signed, SHA256"]
+    S --> O["AutoArchive_x64.exe"]
 ```
-MainForm.AddTask
-  └─► Core.Register(paths, fmt, conflict, hhmm, deleteDays, scanYears, monthly, day)
-        ├─ 組合指令: "<ExePath>" --silent --path "<p1>" ... --format ... --conflict ...
-        ├─ 守門檢查: cmd.Length > 261 → 直接失敗回傳中文提示
-        └─ Core.RunSchtasks("/Create /TN AutoArchiveFiles /TR \"...\" (/SC DAILY | /SC MONTHLY /D <day>) /ST <hhmm> /F")
-              └─ ProcessStartInfo("schtasks") + OEM CodePage 解碼輸出
-```
+
+- `build.cmd` 在簽章前清空 `PSModulePath`，讓 Windows PowerShell 5.1 找得到 `Cert:` 磁碟機（否則會繼承 PowerShell 7 的模組路徑而失敗）。
+- `build.cmd` 全為 ASCII，因為 `cmd` 以 OEM 碼頁讀檔，中文會讓解析錯亂；`tools\*.ps1` 同理只放英文訊息（Windows PowerShell 5.1 將無 BOM 檔當 ANSI 讀）。
 
 ---
 
 ## 8. 架構權衡與演進建議
 
-| 面向 | 現況設計 | 權衡 / 限制 | 演進方向 |
+| 面向 | 現況 | 權衡 / 限制 | 演進方向 |
 |---|---|---|---|
-| **UI 執行模型** | `RunClick` 於 UI 執行緒同步運行，靠 `Application.DoEvents()` 刷新 `tbLog` | 實作極簡無需跨執行緒鎖，但大目錄會導致視窗假死或重入狀態錯亂 | 改用 `BackgroundWorker` 或 `Task.Run` + `Control.BeginInvoke` |
-| **排程參數傳遞** | 由 GUI 將路徑與選項展開成 `schtasks /TR` 參數列 | 設定與排程指令在註冊當下固化，受限 `schtasks` 261 字元上限與 `TrimEnd('\\')` 對 `X:\` 的截斷問題 | 新增 `--from-config` CLI 旗標直接讀取 `AutoArchive.xml`，並對 `X:\` 保留尾端反斜線 |
-| **覆蓋搬移一致性** | 先 `File.Delete(dest)` 再 `File.Move(src, dest)` | .NET Framework 4 無 `File.Move(..., overwrite: true)`；若 `Move` 失敗將損失原檔 | 若同磁碟區可先暫名或以 `File.Replace` 實作安全替換 |
-| **程式碼組織與測試** | 單一 `.cs` 檔以 `csc.exe` 編譯 | 部署與建置門檻極低，但無法直接對 `Core` 掛載單元測試專案 | 維持單檔建置或拆出純邏輯核心供測試專案引用 |
-| **目錄清理** | `auto_archive.py`、`config.json`、`auto_archive.exe` 仍留存於工作目錄 | 容易與 `AutoArchive.exe` 混淆且共用同一排程名稱 | 封存或移除舊版 Python 遺留檔案 |
+| **執行緒模型** | 歸檔在 UI 執行緒，每 25 行紀錄 `Pump()` 一次 | 無跨執行緒同步問題，但大量檔案時視窗遲緩 | 工作執行緒 + `PostMessage` 回報進度 |
+| **排程** | 程式內計時器 | 不需系統權限、不受 261 字元限制；但程式不在執行時不會跑，也不補跑 | 啟動時依「上次執行時間」補跑；或另提供註冊 Windows 工作排程的選項 |
+| **覆蓋搬移** | 先 `remove` 再 `rename` | 非原子；搬移失敗會失去原目的檔 | 同磁碟區改用 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` |
+| **設定解析** | 字串搜尋 | 依賴本程式自己輸出的格式 | 改用 MSXML／XmlLite 解析 |
+| **單檔程式碼** | 約 1000 行單一 `.cpp` | 建置簡單；不易掛單元測試 | 拆出無 Win32 依賴的核心（`Classify`、`Archive`）供測試專案引用 |
+| **簽章** | 自簽、無時戳 | 他機不信任 | 改用受信任 CA 憑證並加時間戳記 |
+
+---
+
+## 9. 演進脈絡
+
+| 世代 | 技術 | 重點 |
+|---|---|---|
+| 第一代 | Python + Tkinter + PyInstaller | 單一資料夾、`schtasks` 每日排程 |
+| 第二代 | C# 5 WinForms，`csc.exe` 編譯 | 多資料夾、過期刪除、每月排程、年份資料夾掃描、XML 設定 |
+| 現行 | C++17 Win32，MSVC x64 | 內建排程（每日／每週／每月）、系統匣、開機啟動、時間戳記版本、數位簽章、14px 字型與配色 |

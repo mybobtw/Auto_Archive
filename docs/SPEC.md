@@ -1,87 +1,103 @@
 # Auto_Archive 系統規格書
 
-> 依據現行實作 [AutoArchive.cs](AutoArchive.cs)、[build.cmd](build.cmd)、[AutoArchive.xml](AutoArchive.xml) 與 [README.md](README.md) 整理。  
-> 目錄內未追蹤的 Python 原型（`auto_archive.py`、`config.json`、`auto_archive.exe`）為舊版遺留，不屬本規格範圍。
+> 依據現行 C++ 實作 [AutoArchive.cpp](../AutoArchive.cpp)、[build.cmd](../build.cmd)、[AutoArchive.rc](../AutoArchive.rc) 與 [README.md](../README.md) 整理（版本 `20261216` 之後）。  
+> 舊版 Python 原型與 C# 版僅見於 [CHANGELOG.md](CHANGELOG.md)，不屬本規格範圍。
 
 ---
 
 ## 1. 系統概述
 
 - **定位**：Windows 本地端 `.log` / `.txt` 檔案自動歸檔與過期清理工具。
-- **執行模式**：雙模式單一執行檔 `AutoArchive.exe`
-  - 無命令列參數：啟動 WinForms 圖形介面（GUI）。
-  - 含命令列參數：以無頭命令列模式（CLI）執行，供 Windows 工作排程器呼叫。
-- **執行環境**：Windows (x64)、.NET Framework 4.0+；排程功能依賴系統內建 `schtasks`。
+- **執行檔**：`AutoArchive_x64.exe`（C++17、Win32 API、MSVC x64、`/MT` 靜態連結 C++ 執行階段）。
+- **執行模式**（由命令列決定，見 `wWinMain`）：
+
+| 命令列 | 模式 |
+|---|---|
+| 無參數 | GUI，顯示主視窗 |
+| 僅 `--tray` | GUI，啟動後隱藏至系統匣 |
+| 其他任何參數 | CLI，無視窗，供手動或外部排程呼叫 |
+
+- **單一執行個體**：GUI 以具名 Mutex `Local\AutoArchive_SingleInstance` 控制；重複啟動時喚醒既有視窗後結束。CLI 不受此限。
+- **執行環境**：Windows 10 以上（x64）。不需 VC++ Redistributable、不需 .NET。
 
 ---
 
 ## 2. 建置與檔案配置
 
 ### 2.1 建置規格
-- 編譯工具：`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`
-- 建置腳本：[build.cmd](build.cmd)
-- 編譯輸出：`AutoArchive.exe`（`/platform:x64 /target:winexe /optimize+ /win32icon:app.ico`）
-- 參考組件：`System.Windows.Forms.dll`、`System.Drawing.dll`、`System.Xml.dll`、`System.Xml.Linq.dll`
 
-### 2.2 執行期檔案（皆位於 `AutoArchive.exe` 同目錄）
+- 建置腳本：[build.cmd](../build.cmd)，依序執行：
+  1. `tools\findvs.ps1`：以 `vswhere` 找含 `VC.Tools.x86.x64` 的 Visual Studio，載入 `vcvars64.bat`。
+  2. `tools\genver.ps1`：產生 `version.h`（時間戳記版本號，寫入失敗會重試 10 次）。
+  3. `rc /fo obj\AutoArchive.res AutoArchive.rc`。
+  4. `cl /std:c++17 /EHsc /MT /O2 /W3 /utf-8 /DUNICODE /D_UNICODE ... /link /MACHINE:X64 /SUBSYSTEM:WINDOWS`，輸出 `AutoArchive_x64.exe`。
+  5. `tools\sign.ps1`：以 `CN=AutoArchive Self-Signed` 憑證 SHA256 簽章；失敗僅警告，不中止建置。
+- **版本號**：`YYYYMMDD_HHMMSS`（`APP_VERSION_STR`），顯示於視窗標題與檔案屬性；`FILEVERSION` 為 `年, MMDD, HHMM, 秒`。
+- **資源**：`app.ico`（16～256px，PNG 內嵌）、`app.manifest`（Common Controls 6、PerMonitorV2 DPI、`asInvoker`）、版本資訊。
 
-| 檔案 | 用途 | 編碼 / 格式 |
+### 2.2 原始碼與資源檔
+
+| 檔案 | 用途 |
+|---|---|
+| `AutoArchive.cpp` | 全部程式碼 |
+| `AutoArchive.rc`、`app.manifest`、`app.ico` | 資源 |
+| `logo.png`、`doc-success.svg` | Logo 原圖（`app.ico` 由 SVG 轉出） |
+| `build.cmd`、`tools\*.ps1` | 建置、版本、簽章腳本 |
+| `version.h` | 建置時產生，不納入版控 |
+
+### 2.3 執行期檔案（皆位於 exe 同目錄）
+
+| 檔案 | 用途 | 格式 |
 |---|---|---|
-| `AutoArchive.exe` | 主執行檔 | PE32+ (x64) / .NET Framework 4 WinForms |
-| `AutoArchive.xml` | GUI 設定持久化檔案 | UTF-8 XML |
-| `archive_history.log` | 執行與排程操作紀錄 | 無 BOM UTF-8，`\r\n` 換行，附加寫入 |
+| `AutoArchive.xml` | 設定 | UTF-8 XML |
+| `archive_history.log` | 執行與排程紀錄 | 無 BOM UTF-8，`\r\n`，附加寫入 |
+| `.aa_write_test.tmp` | 啟動時的寫入測試檔 | 測完即刪 |
 
 ---
 
 ## 3. 功能需求
 
-### 3.1 檔案篩選與日期識別（`Core.IsTarget`、`Core.Classify`）
+### 3.1 檔案篩選與日期識別（`IsTarget`、`Classify`）
 
-1. **副檔名過濾**：僅處理 `.log` 與 `.txt`（不分大小寫）。
+1. **副檔名過濾**：僅處理 `.log`、`.txt`（不分大小寫）。
 2. **自我排除**：排除 `archive_history.log`（不分大小寫）。
-3. **日期解析規則**（依序比對檔名開頭，命中即停止）：
+3. **日期解析**（依序比對檔名開頭，第一個通過月份驗證者勝出）：
 
-| 優先序 | 正則表達式 | 年份擷取 | 月份擷取 | 範例 |
+| 優先序 | 正則表達式 | 年 | 月 | 範例 |
 |---|---|---|---|---|
-| 1 (`R1`) | `^([0-9]{4})-([0-9]{2})-[0-9]{2}` | 第 1 組 (`YYYY`) | 第 2 組 (`MM`) | `2026-01-01W_log.log` → `2026`, `01` |
-| 2 (`R2`) | `^([0-9]{12,})` | `"20"` + 前 2 碼 | 第 3~4 碼 | `261120073003.txt` → `2026`, `11` |
-| 3 (`R3`) | `^([0-9]{4})([0-9]{2})[0-9]{2}(?![0-9])` | 第 1 組 (`YYYY`) | 第 2 組 (`MM`) | `20161202.log` → `2016`, `12` |
+| 1 | `^([0-9]{4})-([0-9]{2})-[0-9]{2}` | 第 1 組 | 第 2 組 | `2026-01-01W_log.log` → `2026`, `01` |
+| 2 | `^([0-9]{12,})` | `20` + 前 2 碼 | 第 3～4 碼 | `261120073003.txt` → `2026`, `11` |
+| 3 | `^([0-9]{4})([0-9]{2})[0-9]{2}(?![0-9])` | 第 1 組 | 第 2 組 | `20161202.log` → `2016`, `12` |
 
-4. **日期有效性**：僅驗證月份為整數 `1`～`12`（`01`～`12`）；不驗證日期（日）合法性，亦不限制年份區間。
+4. **有效性**：只驗證月份為 `01`～`12`；不驗證日、不限制年份。9～11 碼數字開頭者不符任何規則。
 
-### 3.2 歸檔流程（`Core.Archive`）
+### 3.2 歸檔流程（`Archive`）
 
-1. **掃描來源**：
-   - 預設僅掃描目標資料夾 `root` 第一層檔案。
-   - 若啟用 `ScanYears`（GUI 勾選或 CLI `--scan-years`）：額外掃描 `root` 下名稱符合 `^[0-9]{4}$` 的第一層檔案（不遞迴月份子資料夾）。
-   - 掃描清單依完整路徑以 `StringComparer.OrdinalIgnoreCase` 排序。
-2. **目標路徑格式（`Format`）**：
-   - `nested`（預設）：`<root>\<YYYY>\<MM>\<檔名>`
-   - `flat`：`<root>\<YYYY-MM>\<檔名>`
-3. **不符規則檔案處理**：
-   - 位於 `root` 根目錄：`Stats.Skipped++`，寫入 `略過(不符規則): <檔名>`。
-   - 位於年份子資料夾（`name != label`）：靜默略過，不計入 `Skipped` 亦不記錄。
-4. **同名檔案衝突（`Conflict`）**：
-   - `skip`（預設）：目的檔已存在時略過，`Stats.Skipped++`，寫入 `略過(同名已存在): <相對路徑>`。
-   - `overwrite`：目的檔已存在且非試跑時，先 `File.Delete(dest)` 再 `File.Move(src, dest)`，`Stats.Moved++`，寫入 `搬移(覆蓋): ...`。
-5. **試跑模式（`DryRun`）**：
-   - 僅記錄 `[試跑] ` 動作與統計，不建立資料夾、不搬移、不刪除。
-6. **單檔錯誤隔離**：單一檔案搬移拋出例外（如檔案被占用）時，`Stats.Error++`，記錄錯誤後繼續處理下一筆。
+1. **來源**：
+   - 目標資料夾第一層的一般檔案。
+   - 啟用「掃描年份資料夾」（GUI 勾選或 `--scan-years`）時，另加 `root` 下名稱為 `^[0-9]{4}$` 的資料夾第一層檔案（不遞迴月份資料夾）。
+   - 來源依完整路徑排序。
+2. **目的路徑**：`nested`（預設）`<root>\<YYYY>\<MM>\<檔名>`；`flat` `<root>\<YYYY-MM>\<檔名>`。
+3. **不符規則的檔案**：在根目錄者 `skipped++` 並記錄 `略過(不符規則)`；在年份資料夾者不計數、不記錄。
+4. **同名衝突**：
+   - `skip`（預設）：略過，`skipped++`，記錄 `略過(同名已存在)`。
+   - `overwrite`：先 `fs::remove(dest)` 再 `fs::rename(src, dest)`，記錄 `搬移(覆蓋)`。
+5. **試跑**：只記錄與計數，不建立資料夾、不搬移、不刪除。記錄加 `[試跑] ` 前綴。
+6. **錯誤隔離**：建立資料夾、刪除目的檔、搬移任一步失敗（例如檔案被占用）時，`error++`、記錄 `錯誤: <相對路徑>: <系統訊息>`，繼續下一筆。
 
-### 3.3 過期刪除（`Core.Purge`）
+### 3.3 過期刪除（`Purge`）
 
-1. **啟用條件**：`deleteDays > 0`（GUI 需同時勾選 `DeleteOld` 且 `DeleteDays >= 1`）。
-2. **時間門檻**：`File.GetLastWriteTime(file) < DateTime.Now.AddDays(-deleteDays)`。
-3. **掃描目錄範圍**：
-   - `root` 根目錄
-   - `root` 下符合 `^[0-9]{4}-[0-9]{2}$` 的資料夾
-   - `root` 下符合 `^[0-9]{4}$` 之子資料夾中，符合 `^[0-9]{2}$` 的第二層資料夾
-4. **刪除對象與方式**：
-   - 僅刪除同時符合 `IsTarget` 且 `Classify` 成功的檔案。
-   - 呼叫 `File.Delete` 永久刪除（不經資源回收筒）。
-   - 試跑時僅記錄 `[試跑] 刪除(超過N日): ...` 並累加 `Stats.Deleted`。
+1. **啟用條件**：`deleteDays > 0`。GUI 需勾選「刪除修改時間超過」且天數 ≥ 1。
+2. **時間門檻**：`GetFileAttributesExW` 取最後寫入時間，早於「現在 − N 日」才刪除。
+3. **掃描範圍**：`root`、`root` 下 `^[0-9]{4}-[0-9]{2}$` 資料夾、`root` 下 `^[0-9]{4}$` 資料夾內 `^[0-9]{2}$` 的子資料夾。
+4. **對象**：同時符合 `IsTarget` 與 `Classify` 的檔案。
+5. **方式**：`fs::remove` 永久刪除，不經資源回收筒。試跑只記錄 `[試跑] 刪除(超過N日)` 並計數。
+6. **確認機制**：
+   - 勾選「刪除修改時間超過」時立即彈出警告（預設按鈕「否」，按否取消勾選）。
+   - 手動「開始歸檔」且非試跑時，再確認一次。
+   - **排程觸發與系統匣「立即執行歸檔」不再確認**，直接依目前設定刪除。
 
-### 3.4 設定檔結構（`AutoArchive.xml`）
+### 3.4 設定檔（`AutoArchive.xml`）
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -89,85 +105,96 @@
   <Folders>
     <Folder>D:\Logs</Folder>
   </Folders>
-  <Format>nested</Format>           <!-- nested | flat -->
-  <Conflict>skip</Conflict>           <!-- skip | overwrite -->
-  <DryRun>false</DryRun>              <!-- true | false -->
-  <ScanYearFolders>false</ScanYearFolders> <!-- true | false -->
-  <DeleteOld>false</DeleteOld>        <!-- true | false -->
-  <DeleteDays>30</DeleteDays>         <!-- 整數 -->
-  <Schedule>daily</Schedule>          <!-- daily | monthly -->
-  <MonthDay>1</MonthDay>              <!-- 1 ~ 28（載入時夾限） -->
-  <Time>02:00</Time>                  <!-- HH:MM -->
+  <Format>nested</Format>                     <!-- nested | flat -->
+  <Conflict>skip</Conflict>                   <!-- skip | overwrite -->
+  <DryRun>false</DryRun>
+  <ScanYearFolders>false</ScanYearFolders>
+  <DeleteOld>false</DeleteOld>
+  <DeleteDays>30</DeleteDays>                 <!-- 0 ~ 36500 -->
+  <ScheduleEnabled>false</ScheduleEnabled>
+  <Schedule>daily</Schedule>                  <!-- daily | weekly | monthly -->
+  <Weekday>1</Weekday>                        <!-- 0=日 1=一 ... 6=六 -->
+  <MonthDay>1</MonthDay>                      <!-- 1 ~ 28 -->
+  <Time>02:00</Time>                          <!-- HH:MM -->
+  <AutoStart>false</AutoStart>
 </AutoArchive>
 ```
 
-- **儲存時機**：新增或移除資料夾、點擊「儲存設定」、點擊「開始歸檔」、點擊「註冊排程」、關閉視窗（`FormClosing`）。
-- **讀取容錯**：檔案不存在或解析失敗時，使用預設值（`Paths=[]`、`Format="nested"`、`Conflict="skip"`、`DryRun=false`、`ScanYears=false`、`DeleteOld=false`、`DeleteDays=30`、`Schedule="daily"`、`MonthDay=1`、`Time="02:00"`）。
+- 內容以簡易字串搜尋解析（非完整 XML 解析器）；值內的 `&`、`<`、`>` 會跳脫。
+- **儲存時機**：新增、更新、移除資料夾；「儲存設定」；「開始歸檔」；關閉視窗；（儲存時同步套用開機自動啟動）。
+- **讀取容錯**：檔案不存在或欄位缺漏時使用預設值（上列數值，`Folders` 為空）。不再讀取舊版 `config.json`。
 
-### 3.5 工作排程管理（`Core.Register`、`Core.Remove`）
+### 3.5 內建排程（`WM_TIMER`、`ScheduleDue`、`NextRun`）
 
-- **任務名稱**：固定為 `AutoArchiveFiles`。
-- **建立命令**：
-  `schtasks /Create /TN AutoArchiveFiles /TR "<escaped_cmd>" <schedule> /ST <HH:MM> /F`
-  - `<schedule>`：`/SC DAILY` 或 `/SC MONTHLY /D <MonthDay>`（`1`～`28`）
-  - `<cmd>` 格式：`"<ExePath>" --silent [--path "<dir>" ...] --format <fmt> --conflict <conflict> [--delete-days <N>] [--scan-years]`
-  - 其中每個 `--path` 參數會先執行 `TrimEnd('\\')`。
-- **長度限制**：若 `<cmd>` 長度 `> 261` 字元，中止呼叫 `schtasks` 並回傳錯誤訊息。
-- **移除命令**：`schtasks /Delete /TN AutoArchiveFiles /F`。
-- **輸出編碼**：以系統當前 OEM CodePage 解碼 `schtasks` stdout 與 stderr。
+- 類型：每日、每週（指定星期）、每月（1～28 日），搭配 `HH:MM`（驗證 `^([01][0-9]|2[0-3]):[0-5][0-9]$`）。
+- **觸發**：主視窗每 15 秒的計時器檢查一次，目前時間的「時：分」與星期／日期符合設定即觸發。以 `yyyymmddhhmm` 鍵值去重，同一分鐘只跑一次。
+- **使用的設定**：觸發當下由控制項讀取（`Collect()`），因此未儲存的修改也會生效。
+- **執行**：呼叫與手動相同的 `RunArchive(false)`（無確認視窗），記錄 `排程觸發`。若正在執行歸檔則略過。
+- **不補跑**：程式未執行、電腦睡眠或登出時錯過的時間不會補跑。
+- **下次執行時間**：`NextRun` 逐日往後找最多 62 天，顯示於「排程與啟動」分頁。
+
+### 3.6 系統匣、開機自動啟動、環境檢查
+
+- **系統匣**：排程啟用時，按關閉鈕不結束程式，而是儲存設定、隱藏視窗並加入系統匣圖示。雙擊還原；右鍵選單為「開啟視窗」「立即執行歸檔」（執行中反灰）「結束程式」。排程未啟用時，關閉即結束。歸檔進行中按關閉鈕無反應。Explorer 重啟（`TaskbarCreated`）時會重新加入圖示。
+- **開機自動啟動**：勾選後於「儲存設定」「開始歸檔」「新增／更新／移除資料夾」等儲存時，寫入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AutoArchive` = `"<exe 路徑>" --tray`；取消勾選則刪除該值。
+- **環境檢查**：GUI 啟動時嘗試在 exe 資料夾建立 `.aa_write_test.tmp`；失敗則彈窗說明並附授權指令 `icacls "<資料夾>" /grant "%USERNAME%":(OI)(CI)M`。靜態連結後這是唯一的實際相依。
 
 ---
 
 ## 4. 介面規格
 
-### 4.1 圖形介面（`MainForm`）
+### 4.1 圖形介面
 
-- **視窗屬性**：標題 `檔案自動歸檔`、初始 `ClientSize` `700x660`、最小尺寸 `560x560`、字型 `Microsoft JhengHei UI` 9pt。
-- **操作控制項**：
-  - 目標資料夾清單（`ListBox`）+「新增資料夾…」（忽略大小寫與尾端 `\` 去重）+「移除選取」
-  - 資料夾結構單選：`nested` / `flat`
-  - 同名檔案單選：`skip` / `overwrite`
-  - 過期刪除核取方塊 + 天數輸入框（勾選時彈出警告確認對話框，預設按鈕為「否」）
-  - 模擬試跑核取方塊、掃描年份資料夾核取方塊
-  - 排程設定：每日 / 每月第 `1~28` 日、時間輸入框（驗證 `^([01][0-9]|2[0-3]):[0-5][0-9]$`）、「註冊排程」與「移除排程」按鈕
-  - 「儲存設定」按鈕、「開始歸檔」按鈕（若啟用刪除且非試跑，執行前再次彈出確認對話框）
-  - 統計標籤：`已搬移: X   略過: Y   已刪除: Z   錯誤: W`
-  - 唯讀等寬水平/垂直捲動日誌區（`TextBox`）
+- **視窗**：固定大小（無縮放、無最大化）、客戶區 `740 x 666`、標題 `檔案自動歸檔  v<版本號>`、單一執行個體。
+- **字型**：全域 `Microsoft JhengHei UI`，`-14` 邏輯像素（14px）。
+- **配色**：標籤、頁籤、按鈕各自不同顏色。標籤為各色底色加深色字；頁籤自繪（選取為實色、未選為淺色）；按鈕自繪（按下變深、停用變灰）。
+- **Logo**：右上角 32x32，取自 exe 內嵌圖示。視窗標題列、系統匣使用同一圖示。
+- **分頁一「歸檔設定」**：
+  - 目標資料夾清單；其下為路徑輸入欄與「瀏覽…」。
+  - 右側按鈕：新增、更新選取、移除選取。選取清單項目時路徑帶入輸入欄。
+  - 新增／更新會去除前後空白、引號與結尾的 `\`（保留 `C:\` 形式的磁碟根目錄），驗證為既有資料夾，並拒絕與清單重複（不分大小寫）。
+  - 資料夾結構（兩層／單層）、同名檔案（略過／覆蓋）、掃描年份資料夾、過期刪除（含天數）、模擬試跑。
+- **分頁二「排程與啟動」**：啟用內建排程、類型（每日／每週／每月）、每週星期、每月日期、執行時間、隨 Windows 開機自動啟動、下次執行時間。星期與日期下拉僅在對應類型時啟用。
+- **共用區域**：統計列 `已搬移: X   略過: Y   已刪除: Z   錯誤: W`、「儲存設定」、「開始歸檔」、唯讀紀錄框（超過 200000 字元時自動清空）。
+- **執行中**：停用瀏覽、新增、更新、移除、儲存、開始歸檔。
 
-### 4.2 命令列介面（`Program.RunCli`）
+### 4.2 命令列介面（`RunCli`）
 
-| 參數 | 說明 | 預設值 / 限制 |
+| 參數 | 說明 | 預設 / 限制 |
 |---|---|---|
-| `--path <dir>` | 目標資料夾，可重複指定 | 必填至少 1 個 |
-| `--format <nested\|flat>` | 目錄結構 | `nested` |
-| `--conflict <skip\|overwrite>` | 同名處理 | `skip` |
-| `--delete-days <N>` | 刪除超過 N 日檔案 | `0`（負數視為 `0`） |
-| `--scan-years` | 掃描 `YYYY` 年份資料夾 | `false` |
-| `--silent` | 排程相容旗標（CLI 固定不輸出至主控台） | 無作用旗標 |
+| `--path <dir>` | 目標資料夾，可重複 | 至少 1 個 |
+| `--format nested\|flat` | 目錄結構 | `nested` |
+| `--conflict skip\|overwrite` | 同名處理 | `skip` |
+| `--delete-days <N>` | 刪除超過 N 日的檔案 | `0`（負數視為 `0`） |
+| `--scan-years` | 也掃描 `YYYY` 年份資料夾 | 關 |
+| `--silent` | 保留相容旗標，無作用（CLI 本來就無視窗） | — |
+| `--tray` | 僅限單獨使用：GUI 並隱藏至系統匣 | — |
 
-- **執行特性**：CLI 固定以 `DryRun = false` 執行；依序處理多個 `--path`，單一無效路徑記錄錯誤後繼續處理其餘有效路徑。
-- **結束碼（Exit Code）**：
-  - `0`：全部成功且無錯誤
-  - `1`：處理過程中發生至少 1 筆錯誤
-  - `2`：參數無效、缺少 `--path`、或任一 `--path` 不存在（若同時發生錯誤與無效路徑，取最大值 `2`）
+- CLI 固定非試跑；依序處理每個 `--path`，無效路徑記錄後繼續處理其餘。
+- CLI **不讀取** `AutoArchive.xml`，完全依參數執行。
+- **結束碼**：`0` 全部正常；`1` 至少一筆錯誤；`2` 參數無效、缺少 `--path` 或任一路徑不存在（取最大值）。
 
 ---
 
-## 5. 日誌規格（`Core.Log`）
+## 5. 日誌規格（`LogLine`）
 
-- 單行格式：`yyyy-MM-dd HH:mm:ss <訊息>`
-- 批次起迄標記：
-  - `=== 開始歸檔 path=<root> format=<fmt> conflict=<conflict> dry=<dry> deleteDays=<days> scanYears=<scanYears> ===`
-  - `=== 完成 已搬移=<Moved> 略過=<Skipped> 已刪除=<Deleted> 錯誤=<Error> ===`
-- 寫檔失敗時靜默忽略，不中斷主流程。
+- 單行：`yyyy-MM-dd HH:mm:ss <訊息>`（本地時間）。
+- 每個資料夾一組起迄標記：
+  - `=== 開始歸檔 path=<root> format=<fmt> conflict=<conflict> dry=<0|1> deleteDays=<N> scanYears=<0|1> ===`
+  - `=== 完成 已搬移=<> 略過=<> 已刪除=<> 錯誤=<> ===`
+- 其他訊息：`排程觸發`、`排程略過: <原因>`、`系統匣: 手動執行`、CLI 參數錯誤。
+- 寫檔失敗時靜默忽略。GUI 另將同一行顯示於紀錄框。
 
 ---
 
 ## 6. 已知限制與技術債
 
-1. **排程指令長度上限**：`schtasks /TR` 上限 261 字元限制多資料夾與長路徑註冊。
-2. **磁碟根目錄截斷**：`p.TrimEnd('\\')` 會將 `D:\` 轉為 `D:`，在工作目錄非根目錄時可能指向錯誤路徑。
-3. **覆蓋搬移非原子性**：`File.Delete(dest)` 成功後若 `File.Move` 失敗，原目的檔無法復原。
-4. **UI 同步阻塞**：`RunClick` 於 UI 執行緒執行歸檔並呼叫 `Application.DoEvents()`，大量檔案時可能造成畫面遲滯或重入操作。
-5. **日期邊界**：`Classify` 未檢查日（`DD`）是否為合法日曆日，且 `R2` 固定將 2 碼年份補為 `20xx`。
-6. **測試覆蓋**：專案目前無自動化單元測試或整合測試。
+1. **排程只在程式執行中有效**：登出、關機、結束程式後不會執行，也不補跑。
+2. **數位簽章為自簽**：其他電腦不信任（`UnknownError`）；未加時間戳記伺服器。
+3. **UI 同步執行**：歸檔在 UI 執行緒執行，每 25 行紀錄處理一次訊息佇列。極大量檔案時視窗反應會遲緩。
+4. **覆蓋非原子性**：先刪目的檔再搬移，搬移失敗則原目的檔已遺失。
+5. **日期邊界**：不驗證「日」是否合法；規則 2 固定補 `20`。
+6. **簡易 XML 解析**：手寫字串搜尋，格式被外部工具大幅改寫（例如標籤含屬性）時可能讀不到。
+7. **排程觸發不再確認刪除**：啟用過期刪除後，排程與系統匣執行會直接永久刪除。
+8. **CLI 不正規化路徑**：`--path` 的引號與結尾 `\` 由 shell 處理，程式不修剪。
+9. **測試覆蓋**：無自動化測試；GUI 部分僅以截圖與視窗訊息手動驗證。

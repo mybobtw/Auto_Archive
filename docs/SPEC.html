@@ -135,7 +135,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <main class="container">
 <h1>Auto_Archive 系統規格書</h1>
 <blockquote>
-<p>依據現行 C++ 實作 <a href="../AutoArchive.cpp">AutoArchive.cpp</a>、<a href="../build.cmd">build.cmd</a>、<a href="../AutoArchive.rc">AutoArchive.rc</a> 與 <a href="../README.md">README.md</a> 整理（版本 <code>20261216</code> 之後）。</p>
+<p>依據現行 C++ 實作 <a href="../src/AutoArchive.cpp">AutoArchive.cpp</a>、<a href="../build.cmd">build.cmd</a>、<a href="../src/AutoArchive.rc">AutoArchive.rc</a> 與 <a href="../README.md">README.md</a> 整理（版本 <code>20261216</code> 之後）。</p>
 <p>舊版 Python 原型與 C# 版僅見於 <a href="CHANGELOG.md">CHANGELOG.md</a>，不屬本規格範圍。</p>
 </blockquote>
 <nav class="toc" aria-label="目錄">
@@ -153,7 +153,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <h2>1. 系統概述</h2>
 <ul>
 <li><strong>定位</strong>：Windows 本地端 <code>.log</code> / <code>.txt</code> 檔案自動歸檔與過期清理工具。</li>
-<li><strong>執行檔</strong>：<code>AutoArchive_x64.exe</code>（C++17、Win32 API、MSVC x64、<code>/MT</code> 靜態連結 C++ 執行階段）。</li>
+<li><strong>執行檔</strong>：<code>build\AutoArchive_x64.exe</code>（C++17、Win32 API、MSVC x64、<code>/MT</code> 靜態連結 C++ 執行階段）。</li>
 <li><strong>執行模式</strong>（由命令列決定，見 <code>wWinMain</code>）：</li>
 </ul>
 <table>
@@ -175,11 +175,11 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <h3>2.1 建置規格</h3>
 <ul>
 <li>建置腳本：<a href="../build.cmd">build.cmd</a>，依序執行：<ol>
-<li><code>tools\findvs.ps1</code>：以 <code>vswhere</code> 找含 <code>VC.Tools.x86.x64</code> 的 Visual Studio，載入 <code>vcvars64.bat</code>。</li>
-<li><code>tools\genver.ps1</code>：產生 <code>version.h</code>（時間戳記版本號，寫入失敗會重試 10 次）。</li>
-<li><code>rc /fo obj\AutoArchive.res AutoArchive.rc</code>。</li>
-<li><code>cl /std:c++17 /EHsc /MT /O2 /W3 /utf-8 /DUNICODE /D_UNICODE ... /link /MACHINE:X64 /SUBSYSTEM:WINDOWS</code>，輸出 <code>AutoArchive_x64.exe</code>。</li>
-<li><code>tools\sign.ps1</code>：以 <code>CN=AutoArchive Self-Signed</code> 憑證 SHA256 簽章；失敗僅警告，不中止建置。</li>
+<li>以 <code>vswhere</code> 找含 <code>VC.Tools.x86.x64</code> 的 Visual Studio，載入 <code>vcvars64.bat</code>。</li>
+<li>編譯並執行 <code>src\genver.cpp</code>：產生 <code>src\version.h</code>（時間戳記版本號，寫入失敗會重試 10 次）。</li>
+<li><code>rc /i src /fo obj\AutoArchive.res src\AutoArchive.rc</code>。</li>
+<li><code>cl /std:c++17 /EHsc /MT /O2 /W3 /utf-8 /DUNICODE /D_UNICODE ... /link /MACHINE:X64 /SUBSYSTEM:WINDOWS</code>，輸出 <code>build\AutoArchive_x64.exe</code>。</li>
+<li><code>signtool</code>：以 <code>CN=AutoArchive Self-Signed</code> 憑證 SHA256 簽章；失敗僅警告，不中止建置。</li>
 </ol></li>
 <li><strong>版本號</strong>：<code>YYYYMMDD_HHMMSS</code>（<code>APP_VERSION_STR</code>），顯示於視窗標題與檔案屬性；<code>FILEVERSION</code> 為 <code>年, MMDD, HHMM, 秒</code>。</li>
 <li><strong>資源</strong>：<code>app.ico</code>（16～256px，PNG 內嵌）、<code>app.manifest</code>（Common Controls 6、PerMonitorV2 DPI、<code>asInvoker</code>）、版本資訊。</li>
@@ -188,11 +188,12 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <table>
 <thead><tr><th>檔案</th><th>用途</th></tr></thead>
 <tbody>
-<tr><td><code>AutoArchive.cpp</code></td><td>全部程式碼</td></tr>
-<tr><td><code>AutoArchive.rc</code>、<code>app.manifest</code>、<code>app.ico</code></td><td>資源</td></tr>
-<tr><td><code>logo.png</code>、<code>doc-success.svg</code></td><td>Logo 原圖（<code>app.ico</code> 由 SVG 轉出）</td></tr>
-<tr><td><code>build.cmd</code>、<code>tools\*.ps1</code></td><td>建置、版本、簽章腳本</td></tr>
-<tr><td><code>version.h</code></td><td>建置時產生，不納入版控</td></tr>
+<tr><td><code>src\AutoArchive.cpp</code></td><td>全部程式碼</td></tr>
+<tr><td><code>src\ui_theme.h</code></td><td>介面配色與版面尺寸</td></tr>
+<tr><td><code>src\AutoArchive.rc</code>、<code>src\app.manifest</code>、<code>src\app.ico</code></td><td>資源</td></tr>
+<tr><td><code>src\logo.png</code>、<code>src\doc-success.svg</code></td><td>Logo 原圖（<code>app.ico</code> 由 SVG 轉出）</td></tr>
+<tr><td><code>build.cmd</code>、<code>src\genver.cpp</code>、<code>tools\make-cert.cmd</code>、<code>tools\make-cert.inf</code></td><td>建置、版本、簽章工具</td></tr>
+<tr><td><code>src\version.h</code></td><td>建置時產生，不納入版控</td></tr>
 </tbody>
 </table>
 <h3>2.3 執行期檔案（皆位於 exe 同目錄）</h3>
@@ -305,7 +306,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 </ul>
 <h3>3.6 系統匣、開機自動啟動、環境檢查</h3>
 <ul>
-<li><strong>系統匣</strong>：僅在以 <code>--tray</code> 啟動（含開機自動啟動）時隱藏於系統匣。雙擊還原；右鍵選單為「開啟視窗」「立即執行歸檔」（執行中反灰）「結束程式」。按視窗關閉鈕一律結束程式（歸檔進行中無反應）。Explorer 重啟（<code>TaskbarCreated</code>）時會重新加入圖示。</li>
+<li><strong>系統匣</strong>：僅在以 <code>--tray</code> 啟動（含開機自動啟動）時隱藏於系統匣。雙擊還原；右鍵選單為「顯示視窗」「立即執行歸檔」（執行中反灰）「結束」。按視窗關閉鈕一律結束程式（歸檔進行中無反應）。Explorer 重啟（<code>TaskbarCreated</code>）時會重新加入圖示。</li>
 <li><strong>開機自動啟動</strong>：勾選後於「儲存設定」「開始歸檔」「新增／更新／移除資料夾」等儲存時，寫入 <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AutoArchive</code> = <code>"&lt;exe 路徑&gt;" --tray</code>；取消勾選則刪除該值。</li>
 <li><strong>環境檢查</strong>：GUI 啟動時嘗試在 exe 資料夾建立 <code>.aa_write_test.tmp</code>；失敗則彈窗說明並附授權指令 <code>icacls "&lt;資料夾&gt;" /grant "%USERNAME%":(OI)(CI)M</code>。靜態連結後這是唯一的實際相依。</li>
 </ul>
@@ -314,10 +315,14 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <h2>4. 介面規格</h2>
 <h3>4.1 圖形介面</h3>
 <ul>
-<li><strong>視窗</strong>：固定大小（無縮放、無最大化）、客戶區 <code>740 x 666</code>、標題 <code>檔案自動歸檔  v&lt;版本號&gt;</code>、單一執行個體。</li>
-<li><strong>字型</strong>：全域 <code>Microsoft JhengHei UI</code>，<code>-14</code> 邏輯像素（14px）。</li>
-<li><strong>配色</strong>：標籤、頁籤、按鈕各自不同顏色。標籤為各色底色加深色字；頁籤自繪（選取為實色、未選為淺色）；按鈕自繪（按下變深、停用變灰）。</li>
-<li><strong>Logo</strong>：右上角 32x32，取自 exe 內嵌圖示。視窗標題列、系統匣使用同一圖示。</li>
+<li><strong>視窗</strong>：單一無邊框分層視窗（無縮放、無最大化），卡片 <code>740 x 712</code> 邏輯像素、外加 12px 光暈；工作區不足時高度降至最低 <code>568</code>（只縮紀錄框）。標題列 48px（圖示、<code>檔案自動歸檔  v&lt;版本號&gt;</code>、最小化、關閉），可拖曳；單一執行個體。</li>
+<li><strong>字型</strong>：中文標籤與按鈕用 <code>Microsoft JhengHei UI</code> 14px；路徑、清單、數值、時間、紀錄、統計用 <code>Cascadia Mono</code>（缺少時用 <code>Consolas</code>），中文由系統字型替代。</li>
+<li><strong>配色</strong>：深藍漸層底、淺灰字、琥珀強調色；標籤為各色半透明色塊，按鈕各色實心（「開始歸檔」為琥珀底深藍粗體），頁籤藍／青、選取為實色。定義於 <code>src\ui_theme.h</code>。</li>
+<li><strong>繪製</strong>：GDI+ 畫圖形、GDI ClearType 畫文字，單一 32bpp DIB 加底圖快取；支援 Per-Monitor v2 DPI。</li>
+<li><strong>輸入</strong>：路徑、天數、時間於點擊或取得焦點時開啟原生 <code>EDIT</code>；天數僅接受數字，時間最多 5 字元。</li>
+<li><strong>鍵盤</strong>：Tab / Shift+Tab（每組單選鈕一個停駐點）、方向鍵（單選鈕、清單、未展開下拉、紀錄捲動）、空白鍵／Enter 啟動焦點元件；紀錄框 Ctrl+A、Ctrl+C、右鍵複製／全選。</li>
+<li><strong>無障礙</strong>：不支援螢幕助讀程式。</li>
+<li><strong>Logo</strong>：標題列左側 32x32，取自 exe 內嵌圖示。工作列、系統匣使用同一圖示。</li>
 <li><strong>分頁一「歸檔設定」</strong>：<ul>
 <li>目標資料夾清單；其下為路徑輸入欄與「瀏覽…」。</li>
 <li>右側按鈕：新增、更新選取、移除選取。選取清單項目時路徑帶入輸入欄。</li>
@@ -325,6 +330,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <li>資料夾結構（兩層／單層）、同名檔案（略過／覆蓋）、掃描年份資料夾、過期刪除（含天數）、模擬試跑。</li>
 </ul></li>
 <li><strong>分頁二「排程與啟動」</strong>：啟用排程（工作排程器）、類型（每日／每週／每月）、每週星期、每月日期、執行時間、隨 Windows 開機自動啟動、下次執行時間。星期與日期下拉僅在對應類型時啟用。</li>
+<li><strong>分頁三「版權」</strong>：程式名稱、版本、版權聲明、執行環境；不顯示統計、按鈕與紀錄框。</li>
 <li><strong>共用區域</strong>：統計列 <code>已搬移: X   略過: Y   已刪除: Z   錯誤: W</code>、「儲存設定」、「開始歸檔」、唯讀紀錄框（超過 200000 字元時自動清空）。</li>
 <li><strong>執行中</strong>：停用瀏覽、新增、更新、移除、儲存、開始歸檔。</li>
 </ul>
@@ -366,14 +372,15 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <h2>6. 已知限制與技術債</h2>
 <ol>
 <li><strong>排程需使用者登入且不補跑</strong>：工作以「僅在登入時執行」建立；關機或登出期間錯過的時間不會補跑。移動 exe 後需重新儲存設定。</li>
-<li><strong>數位簽章為自簽</strong>：其他電腦不信任（<code>UnknownError</code>）；未加時間戳記伺服器。</li>
+<li><strong>數位簽章為自簽</strong>：其他電腦不信任（根憑證不受信任）；未加時間戳記伺服器。</li>
 <li><strong>UI 同步執行</strong>：歸檔在 UI 執行緒執行，每 25 行紀錄處理一次訊息佇列。極大量檔案時視窗反應會遲緩。</li>
 <li><strong>覆蓋非原子性</strong>：先刪目的檔再搬移，搬移失敗則原目的檔已遺失。</li>
 <li><strong>日期邊界</strong>：不驗證「日」是否合法；規則 2 固定補 <code>20</code>。</li>
 <li><strong>簡易 XML 解析</strong>：手寫字串搜尋，格式被外部工具大幅改寫（例如標籤含屬性）時可能讀不到。</li>
 <li><strong>排程觸發不再確認刪除</strong>：啟用過期刪除後，工作排程器與系統匣執行會直接永久刪除。</li>
 <li><strong>CLI 不正規化路徑</strong>：<code>--path</code> 的引號與結尾 <code>\</code> 由 shell 處理，程式不修剪。</li>
-<li><strong>測試覆蓋</strong>：無自動化測試；GUI 部分僅以截圖與視窗訊息手動驗證。</li>
+<li><strong>測試覆蓋</strong>：無自動化測試；GUI 部分僅以暫存測試程式、截圖與視窗訊息手動驗證。</li>
+<li><strong>無螢幕助讀支援</strong>：自繪元件未提供 UI Automation / MSAA 資訊。</li>
 </ol>
 </section>
 </main>

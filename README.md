@@ -17,10 +17,12 @@ Windows 本地檔案自動歸檔小程式（C++ / Win32 GUI，MSVC x64，單一 
 - **過期刪除**（預設關閉）：永久刪除修改時間超過 N 日（預設 30）的檔案；不進資源回收筒，無法復原。勾選與執行前各確認一次
 - **模擬試跑 (Dry Run)**：只預覽，不搬移、不刪除
 - **排程**：每日 / 每週（指定星期）/ 每月（1～28 日）；寫入 Windows 工作排程器（工作名稱 `AutoArchiveFiles`），時間到時由系統啟動 `AutoArchive_x64.exe --run-config`，程式不必常駐
-- **系統匣**：以 `--tray` 啟動（開機自動啟動即用此參數）時隱藏於系統匣；右鍵選單可開啟視窗、立即執行歸檔、結束程式。按視窗關閉鈕會結束程式
+- **系統匣**：以 `--tray` 啟動（開機自動啟動即用此參數）時隱藏於系統匣；右鍵選單為「顯示視窗」「立即執行歸檔」「結束」。按視窗關閉鈕會結束程式，最小化鈕縮到工作列
 - **開機自動啟動**：寫入 `HKCU\...\Run`，啟動後直接隱藏至系統匣
 - 檔案被占用時記錄錯誤並繼續處理下一筆
-- 介面字型 14px；標籤、頁籤、按鈕各自配色
+- 介面：無邊框深藍卡片、暖琥珀光暈、全自繪控制項（GDI+ 圖形、GDI ClearType 文字），支援 Per-Monitor DPI；拖曳標題列移動；字型 14px；標籤、頁籤、按鈕各自配色
+- 鍵盤：Tab / Shift+Tab 切換、方向鍵操作單選鈕／清單／下拉、空白鍵或 Enter 啟動焦點元件；紀錄框支援 Ctrl+A、Ctrl+C
+- 不支援螢幕助讀程式
 
 ## 編譯
 
@@ -30,7 +32,7 @@ Windows 本地檔案自動歸檔小程式（C++ / Win32 GUI，MSVC x64，單一 
 build.cmd
 ```
 
-產出 x64 的 `AutoArchive_x64.exe`，版本號為時間戳記 `YYYYMMDD_HHMMSS`（顯示於視窗標題與檔案屬性）。細節與簽章請見 [docs/build.md](docs/build.md)。
+產出 x64 的 `build\AutoArchive_x64.exe`，版本號為時間戳記 `YYYYMMDD_HHMMSS`（顯示於視窗標題與檔案屬性）。細節與簽章請見 [docs/build.md](docs/build.md)。
 
 ## 使用
 
@@ -41,7 +43,7 @@ build.cmd
 ### 命令列（不彈視窗）
 
 ```
-AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30 --scan-years
+build\AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested --conflict skip --delete-days 30 --scan-years
 ```
 
 | 參數 | 說明 |
@@ -63,6 +65,8 @@ AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format nested 
 |---|---|
 | `AutoArchive.xml` | 設定檔 |
 | `archive_history.log` | 執行紀錄，UTF-8 附加寫入 |
+
+使用本專案建置出的執行檔時，設定檔與紀錄檔位於 `build\`，清理建置輸出時請勿刪除。
 
 ## 注意
 

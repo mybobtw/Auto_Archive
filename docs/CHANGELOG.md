@@ -1,5 +1,38 @@
 # 變更紀錄
 
+## 2026-12-22（版權頁籤與結束修正）
+
+- 新增第三個分頁「版權」：程式名稱、版本、版權聲明、執行環境。此分頁不顯示統計、按鈕與紀錄框。exe 檔案內容加上 `LegalCopyright`。
+- 修正：歸檔執行中從系統匣選「結束」後，程序殘留不結束。`Pump()` 原本會丟掉 `WM_QUIT`，現在會重新送回佇列；歸檔做完後程式結束。以測試程式驗證：舊版 15 秒未結束，新版處理完 60 個檔案後結束。
+- 未實測：實機滑鼠操作與系統匣。
+
+## 2026-12-22（介面改版）— 無邊框自繪介面
+
+- 只改外觀：歸檔核心、設定檔、排程、命令列與 `wWinMain` 未變動。未加入清理功能與折線圖。
+- 單一無邊框分層視窗（`WS_EX_LAYERED` + `UpdateLayeredWindow`）：深藍漸層卡片、16px 圓角、暖琥珀光暈；自繪標題列（拖曳、最小化、關閉）。卡片寬 740、高 568～712（依工作區高度，只有紀錄框縮小）。
+- 原生子控制項全部改為自繪；路徑、天數、時間在編輯時才開啟浮動視窗中的原生 `EDIT`（保留輸入法、剪貼簿、右鍵選單）。下拉、清單、紀錄框與捲軸自繪。配色與尺寸集中於新檔 `src\ui_theme.h`。
+- 系統匣選單文字改為「顯示視窗 / 立即執行歸檔 / 結束」。
+- 清單點選項目會帶入路徑欄。舊版清單未設 `LBS_NOTIFY`，依原始碼判斷此行為先前不會觸發。
+- 不支援螢幕助讀程式（自繪元件未提供 UI Automation / MSAA 資訊）。
+- 已驗證（暫存資料夾中的測試程式，登錄檔、排程器、訊息框、系統匣、選單、剪貼簿皆以假函式取代）：設定檔讀寫一致、新增／更新／移除與錯誤訊息、刪除確認、在測試資料上歸檔與過期刪除、`WM_CHAR` 輸入中文、天數拒絕字母、鍵盤操作、紀錄框選取／複製／捲動、96/120/144/192 DPI 畫面與透明度（邊緣 Alpha 0、卡片內 255）。`build.cmd` 建置與簽章成功；新舊執行檔的命令列行為（6 組情境）結果一致。
+- 未驗證：實際桌面上的滑鼠與鍵盤操作、拖曳視窗、工作列最小化／還原、實體輸入法組字、實際的下拉與右鍵選單、資料夾選擇對話框、系統匣圖示、跨螢幕 DPI 切換、真實的工作排程器與開機自動啟動。200% 縮放且工作區不足時，卡片最小高度 568 仍可能超出畫面。
+
+## 2026-12-22（後續）— 專案目錄整理
+
+- 原始碼與資源移至 `src\`（`AutoArchive.cpp`、`AutoArchive.rc`、`app.manifest`、`app.ico`、`logo.png`、`doc-success.svg`、`genver.cpp`）；`version.h` 改產生於 `src\`。
+- 執行檔改輸出到 `build\AutoArchive_x64.exe`。原專案根目錄的 `AutoArchive.xml`、`archive_history.log` 移至 `build\`，清理建置輸出時請勿刪除。
+- 刪除舊的 PyInstaller 輸出（`build\auto_archive`、`build\auto_archive.spec`）、`__pycache__`、`config.json`、根目錄的 `version.h`、`AutoArchive_x64.exe`、`obj\`，空的 `.claude` 目錄，以及舊版 Python 原始碼 `auto_archive.py`。
+- 已驗證：`build.cmd` 建置與簽章成功（簽章憑證 SHA1 `82C1310AE3C8DF49CF6CA12070578BE91F1F57A6`，自簽根憑證不受信任）；找不到 `vswhere` 時顯示安裝提示並回傳 1；新執行檔的副本以 `--silent --path` 在暫存資料夾歸檔成功；移動後的設定檔與紀錄檔內容不變（MD5 相同）。
+- 未驗證：GUI 畫面、工作排程器與開機自動啟動。先前儲存的排程或開機啟動若仍指向舊的 exe 路徑，需開啟 `build\AutoArchive_x64.exe` 後按「儲存設定」更新。
+
+## 2026-12-22 — 建置工具移除 PowerShell
+
+- 刪除 `tools\findvs.ps1`、`genver.ps1`、`sign.ps1`、`make-cert.ps1`。`build.cmd` 直接呼叫 `vswhere` 與 `signtool`；`version.h` 改由 `tools\genver.cpp` 產生；建立憑證改用 `tools\make-cert.cmd`（`certreq` + `tools\make-cert.inf`）。
+- `build.cmd` 在載入 `vcvars64.bat` 前設定 `VSCMD_SKIP_SENDTELEMETRY=1`。
+- 程式的「無法寫入資料夾」提示改為請使用者在「系統管理員 命令提示字元」執行 `icacls`。
+- 已驗證：`PATH` 僅含 `C:\Windows\System32;C:\Windows` 時建置與簽章成功；`version.h` 格式與舊版相同（CRLF、無 BOM）；簽章憑證與改動前相同；`version.h` 無法寫入時 `genver` 回傳 1；找不到憑證時僅警告；找不到 `vswhere` 時建置失敗並顯示安裝提示；憑證已存在時 `make-cert.cmd` 只顯示憑證。
+- 未驗證：`make-cert.cmd` 實際建立新憑證（`make-cert.inf`）、找不到 `signtool` 的警告、修改後的 GUI 提示畫面。
+
 ## 2026-12-16（後續）— 排程改用 Windows 工作排程器
 
 - 移除程式內 15 秒計時器。啟用排程並儲存後，程式呼叫 `schtasks.exe` 建立工作 `AutoArchiveFiles`；取消勾選則刪除工作。程式不必常駐。

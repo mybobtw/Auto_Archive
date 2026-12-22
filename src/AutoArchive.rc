@@ -24,6 +24,7 @@ BEGIN
             VALUE "ProductName", "AutoArchive"
             VALUE "ProductVersion", APP_VERSION_STR
             VALUE "InternalName", "AutoArchive"
+            VALUE "LegalCopyright", "Copyright (C) 2026. All rights reserved."
             VALUE "OriginalFilename", "AutoArchive_x64.exe"
         END
     END

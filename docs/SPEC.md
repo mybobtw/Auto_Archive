@@ -1,6 +1,6 @@
 # Auto_Archive 系統規格書
 
-> 依據現行 C++ 實作 [AutoArchive.cpp](../AutoArchive.cpp)、[build.cmd](../build.cmd)、[AutoArchive.rc](../AutoArchive.rc) 與 [README.md](../README.md) 整理（版本 `20261216` 之後）。  
+> 依據現行 C++ 實作 [AutoArchive.cpp](../src/AutoArchive.cpp)、[build.cmd](../build.cmd)、[AutoArchive.rc](../src/AutoArchive.rc) 與 [README.md](../README.md) 整理（版本 `20261216` 之後）。  
 > 舊版 Python 原型與 C# 版僅見於 [CHANGELOG.md](CHANGELOG.md)，不屬本規格範圍。
 
 ---
@@ -8,7 +8,7 @@
 ## 1. 系統概述
 
 - **定位**：Windows 本地端 `.log` / `.txt` 檔案自動歸檔與過期清理工具。
-- **執行檔**：`AutoArchive_x64.exe`（C++17、Win32 API、MSVC x64、`/MT` 靜態連結 C++ 執行階段）。
+- **執行檔**：`build\AutoArchive_x64.exe`（C++17、Win32 API、MSVC x64、`/MT` 靜態連結 C++ 執行階段）。
 - **執行模式**（由命令列決定，見 `wWinMain`）：
 
 | 命令列 | 模式 |
@@ -28,11 +28,11 @@
 ### 2.1 建置規格
 
 - 建置腳本：[build.cmd](../build.cmd)，依序執行：
-  1. `tools\findvs.ps1`：以 `vswhere` 找含 `VC.Tools.x86.x64` 的 Visual Studio，載入 `vcvars64.bat`。
-  2. `tools\genver.ps1`：產生 `version.h`（時間戳記版本號，寫入失敗會重試 10 次）。
-  3. `rc /fo obj\AutoArchive.res AutoArchive.rc`。
-  4. `cl /std:c++17 /EHsc /MT /O2 /W3 /utf-8 /DUNICODE /D_UNICODE ... /link /MACHINE:X64 /SUBSYSTEM:WINDOWS`，輸出 `AutoArchive_x64.exe`。
-  5. `tools\sign.ps1`：以 `CN=AutoArchive Self-Signed` 憑證 SHA256 簽章；失敗僅警告，不中止建置。
+  1. 以 `vswhere` 找含 `VC.Tools.x86.x64` 的 Visual Studio，載入 `vcvars64.bat`。
+  2. 編譯並執行 `src\genver.cpp`：產生 `src\version.h`（時間戳記版本號，寫入失敗會重試 10 次）。
+  3. `rc /i src /fo obj\AutoArchive.res src\AutoArchive.rc`。
+  4. `cl /std:c++17 /EHsc /MT /O2 /W3 /utf-8 /DUNICODE /D_UNICODE ... /link /MACHINE:X64 /SUBSYSTEM:WINDOWS`，輸出 `build\AutoArchive_x64.exe`。
+  5. `signtool`：以 `CN=AutoArchive Self-Signed` 憑證 SHA256 簽章；失敗僅警告，不中止建置。
 - **版本號**：`YYYYMMDD_HHMMSS`（`APP_VERSION_STR`），顯示於視窗標題與檔案屬性；`FILEVERSION` 為 `年, MMDD, HHMM, 秒`。
 - **資源**：`app.ico`（16～256px，PNG 內嵌）、`app.manifest`（Common Controls 6、PerMonitorV2 DPI、`asInvoker`）、版本資訊。
 
@@ -40,11 +40,12 @@
 
 | 檔案 | 用途 |
 |---|---|
-| `AutoArchive.cpp` | 全部程式碼 |
-| `AutoArchive.rc`、`app.manifest`、`app.ico` | 資源 |
-| `logo.png`、`doc-success.svg` | Logo 原圖（`app.ico` 由 SVG 轉出） |
-| `build.cmd`、`tools\*.ps1` | 建置、版本、簽章腳本 |
-| `version.h` | 建置時產生，不納入版控 |
+| `src\AutoArchive.cpp` | 全部程式碼 |
+| `src\ui_theme.h` | 介面配色與版面尺寸 |
+| `src\AutoArchive.rc`、`src\app.manifest`、`src\app.ico` | 資源 |
+| `src\logo.png`、`src\doc-success.svg` | Logo 原圖（`app.ico` 由 SVG 轉出） |
+| `build.cmd`、`src\genver.cpp`、`tools\make-cert.cmd`、`tools\make-cert.inf` | 建置、版本、簽章工具 |
+| `src\version.h` | 建置時產生，不納入版控 |
 
 ### 2.3 執行期檔案（皆位於 exe 同目錄）
 
@@ -150,7 +151,7 @@
 
 ### 3.6 系統匣、開機自動啟動、環境檢查
 
-- **系統匣**：僅在以 `--tray` 啟動（含開機自動啟動）時隱藏於系統匣。雙擊還原；右鍵選單為「開啟視窗」「立即執行歸檔」（執行中反灰）「結束程式」。按視窗關閉鈕一律結束程式（歸檔進行中無反應）。Explorer 重啟（`TaskbarCreated`）時會重新加入圖示。
+- **系統匣**：僅在以 `--tray` 啟動（含開機自動啟動）時隱藏於系統匣。雙擊還原；右鍵選單為「顯示視窗」「立即執行歸檔」（執行中反灰）「結束」。按視窗關閉鈕一律結束程式（歸檔進行中無反應）。Explorer 重啟（`TaskbarCreated`）時會重新加入圖示。
 - **開機自動啟動**：勾選後於「儲存設定」「開始歸檔」「新增／更新／移除資料夾」等儲存時，寫入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AutoArchive` = `"<exe 路徑>" --tray`；取消勾選則刪除該值。
 - **環境檢查**：GUI 啟動時嘗試在 exe 資料夾建立 `.aa_write_test.tmp`；失敗則彈窗說明並附授權指令 `icacls "<資料夾>" /grant "%USERNAME%":(OI)(CI)M`。靜態連結後這是唯一的實際相依。
 
@@ -160,16 +161,21 @@
 
 ### 4.1 圖形介面
 
-- **視窗**：固定大小（無縮放、無最大化）、客戶區 `740 x 666`、標題 `檔案自動歸檔  v<版本號>`、單一執行個體。
-- **字型**：全域 `Microsoft JhengHei UI`，`-14` 邏輯像素（14px）。
-- **配色**：標籤、頁籤、按鈕各自不同顏色。標籤為各色底色加深色字；頁籤自繪（選取為實色、未選為淺色）；按鈕自繪（按下變深、停用變灰）。
-- **Logo**：右上角 32x32，取自 exe 內嵌圖示。視窗標題列、系統匣使用同一圖示。
+- **視窗**：單一無邊框分層視窗（無縮放、無最大化），卡片 `740 x 712` 邏輯像素、外加 12px 光暈；工作區不足時高度降至最低 `568`（只縮紀錄框）。標題列 48px（圖示、`檔案自動歸檔  v<版本號>`、最小化、關閉），可拖曳；單一執行個體。
+- **字型**：中文標籤與按鈕用 `Microsoft JhengHei UI` 14px；路徑、清單、數值、時間、紀錄、統計用 `Cascadia Mono`（缺少時用 `Consolas`），中文由系統字型替代。
+- **配色**：深藍漸層底、淺灰字、琥珀強調色；標籤為各色半透明色塊，按鈕各色實心（「開始歸檔」為琥珀底深藍粗體），頁籤藍／青、選取為實色。定義於 `src\ui_theme.h`。
+- **繪製**：GDI+ 畫圖形、GDI ClearType 畫文字，單一 32bpp DIB 加底圖快取；支援 Per-Monitor v2 DPI。
+- **輸入**：路徑、天數、時間於點擊或取得焦點時開啟原生 `EDIT`；天數僅接受數字，時間最多 5 字元。
+- **鍵盤**：Tab / Shift+Tab（每組單選鈕一個停駐點）、方向鍵（單選鈕、清單、未展開下拉、紀錄捲動）、空白鍵／Enter 啟動焦點元件；紀錄框 Ctrl+A、Ctrl+C、右鍵複製／全選。
+- **無障礙**：不支援螢幕助讀程式。
+- **Logo**：標題列左側 32x32，取自 exe 內嵌圖示。工作列、系統匣使用同一圖示。
 - **分頁一「歸檔設定」**：
   - 目標資料夾清單；其下為路徑輸入欄與「瀏覽…」。
   - 右側按鈕：新增、更新選取、移除選取。選取清單項目時路徑帶入輸入欄。
   - 新增／更新會去除前後空白、引號與結尾的 `\`（保留 `C:\` 形式的磁碟根目錄），驗證為既有資料夾，並拒絕與清單重複（不分大小寫）。
   - 資料夾結構（兩層／單層）、同名檔案（略過／覆蓋）、掃描年份資料夾、過期刪除（含天數）、模擬試跑。
 - **分頁二「排程與啟動」**：啟用排程（工作排程器）、類型（每日／每週／每月）、每週星期、每月日期、執行時間、隨 Windows 開機自動啟動、下次執行時間。星期與日期下拉僅在對應類型時啟用。
+- **分頁三「版權」**：程式名稱、版本、版權聲明、執行環境；不顯示統計、按鈕與紀錄框。
 - **共用區域**：統計列 `已搬移: X   略過: Y   已刪除: Z   錯誤: W`、「儲存設定」、「開始歸檔」、唯讀紀錄框（超過 200000 字元時自動清空）。
 - **執行中**：停用瀏覽、新增、更新、移除、儲存、開始歸檔。
 
@@ -208,11 +214,12 @@
 ## 6. 已知限制與技術債
 
 1. **排程需使用者登入且不補跑**：工作以「僅在登入時執行」建立；關機或登出期間錯過的時間不會補跑。移動 exe 後需重新儲存設定。
-2. **數位簽章為自簽**：其他電腦不信任（`UnknownError`）；未加時間戳記伺服器。
+2. **數位簽章為自簽**：其他電腦不信任（根憑證不受信任）；未加時間戳記伺服器。
 3. **UI 同步執行**：歸檔在 UI 執行緒執行，每 25 行紀錄處理一次訊息佇列。極大量檔案時視窗反應會遲緩。
 4. **覆蓋非原子性**：先刪目的檔再搬移，搬移失敗則原目的檔已遺失。
 5. **日期邊界**：不驗證「日」是否合法；規則 2 固定補 `20`。
 6. **簡易 XML 解析**：手寫字串搜尋，格式被外部工具大幅改寫（例如標籤含屬性）時可能讀不到。
 7. **排程觸發不再確認刪除**：啟用過期刪除後，工作排程器與系統匣執行會直接永久刪除。
 8. **CLI 不正規化路徑**：`--path` 的引號與結尾 `\` 由 shell 處理，程式不修剪。
-9. **測試覆蓋**：無自動化測試；GUI 部分僅以截圖與視窗訊息手動驗證。
+9. **測試覆蓋**：無自動化測試；GUI 部分僅以暫存測試程式、截圖與視窗訊息手動驗證。
+10. **無螢幕助讀支援**：自繪元件未提供 UI Automation / MSAA 資訊。

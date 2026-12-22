@@ -135,7 +135,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <main class="container">
 <h1>Auto_Archive 系統架構文件</h1>
 <blockquote>
-<p>依據現行 C++ 實作 <a href="../AutoArchive.cpp">AutoArchive.cpp</a>、<a href="../build.cmd">build.cmd</a>、<a href="../README.md">README.md</a> 與 git 歷史整理（版本 <code>20261216</code> 之後）。</p>
+<p>依據現行 C++ 實作 <a href="../src/AutoArchive.cpp">AutoArchive.cpp</a>、<a href="../build.cmd">build.cmd</a>、<a href="../README.md">README.md</a> 與 git 歷史整理（版本 <code>20261216</code> 之後）。</p>
 <p>功能細節見 <a href="SPEC.html">SPEC.md</a>，變更歷程見 <a href="CHANGELOG.md">CHANGELOG.md</a>。</p>
 </blockquote>
 <nav class="toc" aria-label="目錄">
@@ -155,7 +155,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <section id="sec-1">
 <h2>1. 架構目標與設計原則</h2>
 <ul>
-<li><strong>單一可執行檔、零執行期相依</strong>：全部邏輯在單一原始檔 <code>AutoArchive.cpp</code>，以 MSVC 編譯為 x64 的 <code>AutoArchive_x64.exe</code>，<code>/MT</code> 靜態連結，只使用 Win32 API 與 C++17 標準函式庫。</li>
+<li><strong>單一可執行檔、零執行期相依</strong>：全部邏輯在單一原始檔 <code>src\AutoArchive.cpp</code>（配色與尺寸在 <code>src\ui_theme.h</code>），以 MSVC 編譯為 x64 的 <code>build\AutoArchive_x64.exe</code>，<code>/MT</code> 靜態連結，只使用 Win32 API（含 GDI+）與 C++17 標準函式庫。</li>
 <li><strong>雙模式入口</strong>：同一支執行檔依命令列切換 GUI 與無頭 CLI（<code>wWinMain</code>）。</li>
 <li><strong>就地設定與紀錄</strong>：<code>AutoArchive.xml</code> 與 <code>archive_history.log</code> 錨定於 exe 所在資料夾（<code>g_baseDir</code>），不受工作目錄影響。</li>
 <li><strong>排程交給作業系統</strong>：設定寫入 Windows 工作排程器，時間到時由系統啟動 <code>AutoArchive_x64.exe --run-config</code>，程式不必常駐。</li>
@@ -179,7 +179,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <table>
 <thead><tr><th>介面對象</th><th>互動方式</th><th>備註</th></tr></thead>
 <tbody>
-<tr><td>使用者</td><td>Win32 視窗、系統匣選單</td><td>自繪頁籤與按鈕</td></tr>
+<tr><td>使用者</td><td>Win32 分層視窗、系統匣選單</td><td>無邊框、控制項全部自繪</td></tr>
 <tr><td>檔案系統</td><td><code>std::filesystem</code> + <code>GetFileAttributesExW</code></td><td>搬移用 <code>fs::rename</code>，刪除用 <code>fs::remove</code></td></tr>
 <tr><td>設定／紀錄</td><td><code>std::ifstream</code> / <code>std::ofstream</code></td><td>UTF-8，皆在 exe 資料夾</td></tr>
 <tr><td>登錄檔</td><td><code>RegSetValueExW</code> / <code>RegDeleteValueW</code></td><td>僅 <code>HKCU\...\Run\AutoArchive</code></td></tr>
@@ -189,7 +189,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 </section>
 <section id="sec-3">
 <h2>3. 程式碼結構</h2>
-<p><code>AutoArchive.cpp</code> 以區段切分職責（由上而下，後者可呼叫前者）：</p>
+<p><code>src\AutoArchive.cpp</code> 以區段切分職責（由上而下，後者可呼叫前者）：</p>
 <pre class="mermaid">flowchart TB
     U["共用工具&lt;br/&gt;UTF-8/ACP 轉換、ReadText/WriteText、ToLower"] --&gt; C["設定&lt;br/&gt;Config、LoadConfig、SaveConfig（簡易 XML）"]
     C --&gt; L["紀錄&lt;br/&gt;LogLine"]
@@ -209,12 +209,13 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <tr><td>歸檔核心</td><td><code>Classify</code>、<code>Archive</code>、<code>Purge</code></td><td>檔名日期解析、搬移、過期刪除；回傳 <code>Stats</code></td></tr>
 <tr><td>排程與系統</td><td><code>NextRun</code>、<code>ApplyAutostart</code>、<code>ApplyTask</code>、<code>RunHidden</code>、<code>CheckEnvironment</code></td><td>下次時間計算、開機啟動、建立／刪除工作排程器工作、環境檢查</td></tr>
 <tr><td>CLI</td><td><code>RunCli</code>、<code>RunFromConfig</code></td><td>解析參數或讀取 <code>AutoArchive.xml</code>、逐一處理資料夾、回傳結束碼</td></tr>
-<tr><td>GUI</td><td><code>BuildUi</code>、<code>WndProc</code>、<code>RunArchive</code>、<code>SaveAll</code>、<code>TrayAdd/Remove</code></td><td>視窗、自繪控制項、系統匣</td></tr>
+<tr><td>GUI</td><td><code>BuildUi</code>、<code>WndProc</code>、<code>RunArchive</code>、<code>SaveAll</code>、<code>TrayAdd/Remove</code></td><td>分層視窗、自繪元件與命中測試、浮動輸入框、系統匣</td></tr>
 <tr><td>入口</td><td><code>wWinMain</code>、<code>RunGui</code></td><td>決定路徑全域變數、分派 GUI／CLI、單一執行個體</td></tr>
 </tbody>
 </table>
 <h3>全域狀態（僅 GUI 使用）</h3>
-<p><code>g_hwnd</code>（主視窗）、<code>g_tab</code>、<code>g_font</code>（14px）、<code>g_icon</code>、<code>g_grp0/g_grp1</code>（兩個分頁的控制項群組，切頁時顯示／隱藏）、<code>g_running</code>（歸檔中旗標）、<code>g_trayOn</code>、<code>g_quit</code>（真正結束旗標）。</p>
+<p><code>g_hwnd</code>（主視窗）、<code>g_w</code>（自繪元件清單：id、型別、分頁、群組、位置、文字、勾選、啟用）、<code>g_page</code>、<code>g_focus</code>、<code>g_hover</code>、<code>g_press</code>、<code>g_list</code> / <code>g_listSel</code>（資料夾清單）、<code>g_log</code>（紀錄行）、<code>g_surf</code>（DIB）與 <code>g_base</code>（底圖快取）、<code>g_host</code> / <code>g_edit</code>（編輯中的浮動輸入框）、<code>g_running</code>（歸檔中旗標）、<code>g_trayOn</code>、<code>g_quit</code>（真正結束旗標）。</p>
+<p>介面繪製：<code>Invalidate()</code> 以 <code>PostMessage(WM_RENDER)</code> 合併重繪（無計時器）；<code>Render()</code> 複製底圖快取、以 GDI+ 畫圖形、以 GDI 畫文字後補回 Alpha，再呼叫 <code>UpdateLayeredWindow</code>。GDI / GDI+ 物件皆以 RAII 管理。</p>
 </section>
 <section id="sec-4">
 <h2>4. 執行流程</h2>
@@ -239,7 +240,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
     participant IO as 檔案系統
 
     alt 按「開始歸檔」
-        U-&gt;&gt;W: BN_CLICKED(ID_BTN_RUN)
+        U-&gt;&gt;W: OnWidget(ID_BTN_RUN)
         W-&gt;&gt;W: SaveAll(false)
         W-&gt;&gt;R: RunArchive(interactive=true)
         R-&gt;&gt;R: Collect → Validate → 刪除二次確認
@@ -253,7 +254,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
         C--&gt;&gt;R: Stats
     end
     R-&gt;&gt;W: 更新統計列、解除按鈕停用</pre>
-<p>互動式執行會先清空紀錄框並顯示刪除確認；非互動式（系統匣）沿用目前控制項內容且不確認。</p>
+<p>互動式執行會先清空紀錄框並顯示刪除確認；非互動式（系統匣）沿用目前元件內容且不確認。</p>
 <p>工作排程器觸發時不經 GUI：系統啟動 <code>AutoArchive_x64.exe --run-config</code> → <code>RunCli</code> → <code>RunFromConfig</code>（<code>LoadConfig</code> → 逐一 <code>Archive</code>）→ 結束碼 0/1/2。</p>
 <h3>4.3 視窗關閉與系統匣</h3>
 <pre class="mermaid">stateDiagram-v2
@@ -261,9 +262,9 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
     [*] --&gt; 系統匣: --tray
     顯示中 --&gt; 顯示中: 歸檔進行中按關閉（忽略）
     顯示中 --&gt; [*]: 按關閉（SaveAll 後結束；排程由工作排程器負責）
-    系統匣 --&gt; 顯示中: 雙擊圖示 / 選單「開啟視窗」
+    系統匣 --&gt; 顯示中: 雙擊圖示 / 選單「顯示視窗」
     系統匣 --&gt; 系統匣: 選單「立即執行歸檔」
-    系統匣 --&gt; [*]: 選單「結束程式」</pre>
+    系統匣 --&gt; [*]: 選單「結束」</pre>
 </section>
 <section id="sec-5">
 <h2>5. 歸檔與清理管線（<code>Archive</code> / <code>Purge</code>）</h2>
@@ -295,7 +296,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <section id="sec-6">
 <h2>6. 資料與持久化</h2>
 <ul>
-<li><strong>設定來源</strong>：GUI 控制項是即時狀態。<code>Collect()</code> 把控制項讀成 <code>Config</code>；<code>SaveAll()</code> 再寫入 <code>AutoArchive.xml</code>，並套用開機自動啟動與工作排程器設定。手動執行用 <code>Collect()</code> 的結果；工作排程器觸發時則讀 <code>AutoArchive.xml</code>，因此排程相關修改需儲存後才會生效。</li>
+<li><strong>設定來源</strong>：GUI 元件模型是即時狀態。<code>Collect()</code> 把元件讀成 <code>Config</code>；<code>SaveAll()</code> 再寫入 <code>AutoArchive.xml</code>，並套用開機自動啟動與工作排程器設定。手動執行用 <code>Collect()</code> 的結果；工作排程器觸發時則讀 <code>AutoArchive.xml</code>，因此排程相關修改需儲存後才會生效。</li>
 <li><strong>CLI 與 XML 解耦</strong>：CLI 不讀設定檔，完全依參數。</li>
 <li><strong>紀錄匯流</strong>：所有訊息經 <code>LogLine</code>，同時寫檔並（若有）呼叫 <code>Emit</code>。GUI 的 <code>Emit</code> 追加到紀錄框，超過 200000 字元時先清空。</li>
 <li><strong>排程狀態</strong>：由 Windows 工作排程器保存；程式只在 <code>ApplyTask</code> 以簽章字串（類型、星期、日期、時間、exe 路徑）記住上次成功套用的設定，避免重複呼叫 <code>schtasks</code>。</li>
@@ -304,14 +305,14 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <section id="sec-7">
 <h2>7. 建置、版本與簽章</h2>
 <pre class="mermaid">flowchart LR
-    F["findvs.ps1&lt;br/&gt;vswhere → vcvars64"] --&gt; V["genver.ps1&lt;br/&gt;version.h = YYYYMMDD_HHMMSS"]
+    F["vswhere&lt;br/&gt;→ vcvars64"] --&gt; V["genver.cpp&lt;br/&gt;src\version.h = YYYYMMDD_HHMMSS"]
     V --&gt; RC["rc&lt;br/&gt;icon + manifest + 版本資訊"]
     RC --&gt; CL["cl /MT /O2 /std:c++17&lt;br/&gt;/MACHINE:X64 /SUBSYSTEM:WINDOWS"]
-    CL --&gt; S["sign.ps1&lt;br/&gt;CN=AutoArchive Self-Signed, SHA256"]
-    S --&gt; O["AutoArchive_x64.exe"]</pre>
+    CL --&gt; S["signtool&lt;br/&gt;CN=AutoArchive Self-Signed, SHA256"]
+    S --&gt; O["build\AutoArchive_x64.exe"]</pre>
 <ul>
-<li><code>build.cmd</code> 在簽章前清空 <code>PSModulePath</code>，讓 Windows PowerShell 5.1 找得到 <code>Cert:</code> 磁碟機（否則會繼承 PowerShell 7 的模組路徑而失敗）。</li>
-<li><code>build.cmd</code> 全為 ASCII，因為 <code>cmd</code> 以 OEM 碼頁讀檔，中文會讓解析錯亂；<code>tools\*.ps1</code> 同理只放英文訊息（Windows PowerShell 5.1 將無 BOM 檔當 ANSI 讀）。</li>
+<li>建置與簽章只用 <code>cmd</code>、MSVC 與 Windows 內建或 SDK 工具（<code>vswhere</code>、<code>signtool</code>、<code>certreq</code>、<code>certutil</code>）。</li>
+<li><code>build.cmd</code> 全為 ASCII，因為 <code>cmd</code> 以 OEM 碼頁讀檔，中文會讓解析錯亂；<code>tools\make-cert.cmd</code> 同樣只用 ASCII。</li>
 </ul>
 </section>
 <section id="sec-8">
@@ -323,7 +324,7 @@ pre.mermaid{background:#fff;border:1px solid var(--border);color:var(--text);pad
 <tr><td><strong>排程</strong></td><td>Windows 工作排程器（<code>schtasks.exe</code>），工作內容為 <code>--run-config</code></td><td>程式不需常駐、不受 261 字元限制；但僅在使用者登入時執行、不補跑、移動 exe 後需重新儲存</td><td>以 XML 工作定義啟用 <code>StartWhenAvailable</code> 補跑；或提供「系統帳戶執行」選項</td></tr>
 <tr><td><strong>覆蓋搬移</strong></td><td>先 <code>remove</code> 再 <code>rename</code></td><td>非原子；搬移失敗會失去原目的檔</td><td>同磁碟區改用 <code>MoveFileExW(MOVEFILE_REPLACE_EXISTING)</code></td></tr>
 <tr><td><strong>設定解析</strong></td><td>字串搜尋</td><td>依賴本程式自己輸出的格式</td><td>改用 MSXML／XmlLite 解析</td></tr>
-<tr><td><strong>單檔程式碼</strong></td><td>約 1000 行單一 <code>.cpp</code></td><td>建置簡單；不易掛單元測試</td><td>拆出無 Win32 依賴的核心（<code>Classify</code>、<code>Archive</code>）供測試專案引用</td></tr>
+<tr><td><strong>單檔程式碼</strong></td><td>約 2100 行單一 <code>.cpp</code></td><td>建置簡單；不易掛單元測試</td><td>拆出無 Win32 依賴的核心（<code>Classify</code>、<code>Archive</code>）供測試專案引用</td></tr>
 <tr><td><strong>簽章</strong></td><td>自簽、無時戳</td><td>他機不信任</td><td>改用受信任 CA 憑證並加時間戳記</td></tr>
 </tbody>
 </table>

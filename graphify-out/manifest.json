@@ -1,0 +1,68 @@
+{
+  "src/AutoArchive.cpp": {
+    "mtime": 1797982309.5613892,
+    "seen": 1797982479.074005,
+    "ast_hash": "0e0d057f16af8795cdf1089d3e518d45",
+    "semantic_hash": "0e0d057f16af8795cdf1089d3e518d45"
+  },
+  "src/genver.cpp": {
+    "mtime": 1797982309.9098399,
+    "seen": 1797982479.0740108,
+    "ast_hash": "158b2225b48e8a0fea8b9a0f3e0f828d",
+    "semantic_hash": "158b2225b48e8a0fea8b9a0f3e0f828d"
+  },
+  "src/ui_theme.h": {
+    "mtime": 1797982309.914845,
+    "seen": 1797982479.0740135,
+    "ast_hash": "65ef43244d0febe3a13a176a8f7fb829",
+    "semantic_hash": "65ef43244d0febe3a13a176a8f7fb829"
+  },
+  "README.md": {
+    "mtime": 1797982309.3765423,
+    "seen": 1797982479.0740147,
+    "ast_hash": "017786cb604a3cdf402068d3baa3857f",
+    "semantic_hash": "017786cb604a3cdf402068d3baa3857f"
+  },
+  "docs/AGENTS.md": {
+    "mtime": 1797982309.547372,
+    "seen": 1797982479.074016,
+    "ast_hash": "9e168d957221048aa1e41d74aa6dd35b",
+    "semantic_hash": "9e168d957221048aa1e41d74aa6dd35b"
+  },
+  "docs/ARCHITECTURE.md": {
+    "mtime": 1797982309.5513828,
+    "seen": 1797982479.0740168,
+    "ast_hash": "1ca80d5b7e1969aa9bb0866410d30977",
+    "semantic_hash": "1ca80d5b7e1969aa9bb0866410d30977"
+  },
+  "docs/CHANGELOG.md": {
+    "mtime": 1797982309.5533783,
+    "seen": 1797982479.0740178,
+    "ast_hash": "51bb2f6698c6c30716ec10c392fde1e2",
+    "semantic_hash": "51bb2f6698c6c30716ec10c392fde1e2"
+  },
+  "docs/SPEC.md": {
+    "mtime": 1797982309.556381,
+    "seen": 1797982479.0740187,
+    "ast_hash": "c9a4c532e081096caaed599a07e5e5bd",
+    "semantic_hash": "c9a4c532e081096caaed599a07e5e5bd"
+  },
+  "docs/build.md": {
+    "mtime": 1797982309.5583832,
+    "seen": 1797982479.0740197,
+    "ast_hash": "677dc5edb99a2a162634fcebf697f04f",
+    "semantic_hash": "677dc5edb99a2a162634fcebf697f04f"
+  },
+  "src/doc-success.svg": {
+    "mtime": 1797982309.740616,
+    "seen": 1797982479.0740204,
+    "ast_hash": "2f3aa80315a87d6ccf59392e8738f9e7",
+    "semantic_hash": "2f3aa80315a87d6ccf59392e8738f9e7"
+  },
+  "src/logo.png": {
+    "mtime": 1797982309.9128432,
+    "seen": 1797982479.074021,
+    "ast_hash": "d4e3ecc478764fb1bd2d8549b37df513",
+    "semantic_hash": "d4e3ecc478764fb1bd2d8549b37df513"
+  }
+}

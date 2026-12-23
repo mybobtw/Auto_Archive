@@ -480,6 +480,11 @@ static void ApplyAutostart(bool on) {
 static const wchar_t* kTaskName = L"AutoArchiveFiles";
 
 static bool RunHidden(ws cmd, DWORD& code, ws& out) {
+    // 一律執行 System32 的 schtasks.exe，避免誤執行程式資料夾內的同名檔案
+    wchar_t sys[MAX_PATH];
+    UINT len = GetSystemDirectoryW(sys, MAX_PATH);
+    if (!len || len >= MAX_PATH) return false;
+    const ws app = ws(sys) + L"\\schtasks.exe";
     SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
     HANDLE rd = nullptr, wr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
@@ -487,7 +492,7 @@ static bool RunHidden(ws cmd, DWORD& code, ws& out) {
     STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    BOOL ok = CreateProcessW(app.c_str(), cmd.data(),nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
     CloseHandle(wr);
     if (!ok) { CloseHandle(rd); return false; }
     std::string buf; char tmp[512]; DWORD n;

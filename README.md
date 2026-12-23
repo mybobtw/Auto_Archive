@@ -73,3 +73,4 @@ build\AutoArchive_x64.exe --silent --path "D:\Logs" --path "D:\Logs2" --format n
 - 排程由 Windows 工作排程器執行，不需要程式常駐；但電腦需開機且使用者已登入（工作以目前使用者身分「僅在登入時執行」）。錯過的時間不會補跑。移動 exe 後需開啟程式並按「儲存設定」更新工作路徑。
 - 啟動時若 exe 所在資料夾不可寫入，會彈出提示與授權指令。
 - 自簽的數位簽章不會被其他電腦信任，詳見 [docs/build.md](docs/build.md)。
+- Microsoft Defender 可能把本程式報為 `Trojan:Win32/Wacatac.B!ml`（研判為誤判，未經 Microsoft 確認）。檢查結果見 [docs/SECURITY.md](docs/SECURITY.md)。

@@ -139,7 +139,7 @@
 ### 3.5 排程（Windows 工作排程器，`ApplyTask`、`RunFromConfig`、`NextRun`）
 
 - 類型：每日、每週（指定星期）、每月（1～28 日），搭配 `HH:MM`（驗證 `^([01][0-9]|2[0-3]):[0-5][0-9]$`）。
-- **建立工作**：「儲存設定」、「開始歸檔」、增刪改資料夾與關閉視窗時，若排程設定有變動才呼叫 `schtasks.exe`（以簽章字串比對，避免重複呼叫）：
+- **建立工作**：「儲存設定」、「開始歸檔」、增刪改資料夾與關閉視窗時，若排程設定有變動才呼叫 `System32\schtasks.exe`（完整路徑；以簽章字串比對，避免重複呼叫）：
   `schtasks /Create /TN AutoArchiveFiles /TR "\"<exe>\" --run-config" /SC DAILY|WEEKLY /D <MON..SUN>|MONTHLY /D <1..28> /ST <HH:MM> /F`
 - **取消排程**：取消勾選「啟用排程」後儲存，執行 `schtasks /Delete /TN AutoArchiveFiles /F`（工作不存在視為正常）。
 - **執行**：時間到時系統啟動 `AutoArchive_x64.exe --run-config`。此模式不開視窗，讀取 `AutoArchive.xml`（資料夾、結構、同名、年份資料夾、民國年、照片 EXIF、過期刪除）後歸檔；一律非試跑；記錄 `排程觸發(工作排程器)`。結束碼同 CLI。

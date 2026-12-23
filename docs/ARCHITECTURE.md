@@ -22,7 +22,7 @@
 flowchart LR
     User["使用者"] -->|"操作 GUI / 系統匣"| App["AutoArchive_x64.exe"]
     TS["Windows 工作排程器 (AutoArchiveFiles)"] -->|"--run-config"| App
-    App -->|"schtasks /Create /Delete"| TS
+    App -->|"System32 schtasks /Create /Delete"| TS
     Ext["手動 CLI"] -->|"--path ..."| App
     Boot["Windows 登入"] -->|"HKCU Run: --tray"| App
     App <-->|"讀寫設定"| Xml["AutoArchive.xml"]

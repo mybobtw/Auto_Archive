@@ -1,5 +1,10 @@
 # 變更紀錄
 
+## 2026-12-23（schtasks 路徑）
+
+- 呼叫工作排程器改用 `System32\schtasks.exe` 完整路徑。原本只寫檔名，程式資料夾內的同名 `schtasks.exe` 會優先被執行。
+- 新增 [SECURITY.md](SECURITY.md)：原始碼檢查與 VirusTotal 結果（1/70，Microsoft 報 `Trojan:Win32/Wacatac.B!ml`）。
+
 ## 2026-12-22（文件格式）
 
 - 移除 `docs\SPEC.html` 與 `docs\ARCHITECTURE.html`，文件只提供 Markdown。
